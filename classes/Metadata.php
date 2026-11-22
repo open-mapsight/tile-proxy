@@ -11,9 +11,13 @@ class Metadata
 
     /**
      * @param bool $readOnly Record writes instead of performing them, see isWriteRequired().
+     * @param string|null $cacheRoot Base directory for state shared across tiles.
      */
-    public function __construct(private readonly ?string $filepath, private readonly bool $readOnly = false)
-    {
+    public function __construct(
+        private readonly ?string $filepath,
+        private readonly bool $readOnly = false,
+        public readonly ?string $cacheRoot = null,
+    ) {
     }
 
     public static function save(self $self): void

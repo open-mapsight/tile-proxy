@@ -70,7 +70,7 @@ class Base
         $meta = null;
         $metaSaved = false;
         try {
-            $meta = new Metadata($metadataPath);
+            $meta = new Metadata($metadataPath, false, $cfg['cacheServerPath'] ?? null);
 
             /** @var Result $res */
             $res = call_user_func(
@@ -163,7 +163,7 @@ class Base
         }
 
         try {
-            $meta = new Metadata($metadataPath, true);
+            $meta = new Metadata($metadataPath, true, $cfg['cacheServerPath'] ?? null);
 
             /** @var Result $res */
             $res = call_user_func(
