@@ -24,6 +24,18 @@ class MetadataScope
         return $ref;
     }
 
+    /** @internal */
+    public function isReadOnly(): bool
+    {
+        return Metadata::isReadOnly($this->getRootMetadata());
+    }
+
+    /** @internal */
+    public function requireWrite(): void
+    {
+        Metadata::requireWrite($this->getRootMetadata());
+    }
+
     public function __get(string $key)
     {
         return $this->ref->__get($this->keyPrefix . '|' . $key);

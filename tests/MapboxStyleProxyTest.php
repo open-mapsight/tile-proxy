@@ -303,6 +303,38 @@ class MapboxStyleProxyTest extends TestCase
         $this->assertSame('glyph bytes', $glyphResponse->body);
     }
 
+    public function testGlyphFontstackCannotLeaveTheAllowedPath(): void
+    {
+        mkdir($this->tempDir . '/secret');
+        file_put_contents($this->tempDir . '/secret/0-255.pbf', 'secret bytes');
+        $style = json_decode(
+            MapboxStyleProxy::handleRequest($this->cfg, '/map-assets/styles/city-default.json')->body,
+            true
+        );
+        $glyphPath = str_replace(['{fontstack}', '{range}'], ['..%2F..%2Fsecret', '0-255'], $style['glyphs']);
+
+        try {
+            $response = MapboxStyleProxy::handleRequest($this->cfg, $glyphPath);
+            $this->fail('The glyph request left the allowed path and returned "' . $response->body . '"');
+        } catch (UserException $error) {
+            $this->assertSame('Upstream URL is not allowed', $error->getMessage());
+        }
+    }
+
+    public function testSpriteUrlCannotLeaveTheAllowedPath(): void
+    {
+        file_put_contents($this->tempDir . '/secret.json', '{"secret":true}');
+        $spriteUrl = 'file://' . $this->assetDir . '/sprites/../../secret';
+        $encoded = rtrim(strtr(base64_encode($spriteUrl), '+/', '-_'), '=');
+
+        try {
+            $response = MapboxStyleProxy::handleRequest($this->cfg, '/map-assets/sprites/city-default/' . $encoded . '.json');
+            $this->fail('The sprite request left the allowed path and returned "' . $response->body . '"');
+        } catch (UserException $error) {
+            $this->assertSame('Upstream URL is not allowed', $error->getMessage());
+        }
+    }
+
     public function testDisallowedUpstreamUrlsAreRejected(): void
     {
         $stylePath = $this->assetDir . '/blocked-style.json';

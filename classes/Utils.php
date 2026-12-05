@@ -99,7 +99,7 @@ class Utils
 
     public static function bytesToImage(string $data)
     {
-        $img = @imageCreateFromString($data);
+        $img = $data === '' ? false : @imageCreateFromString($data);
         if ($img === false) {
             throw new RuntimeException('Image data could not be decoded');
         }
@@ -152,11 +152,26 @@ class Utils
         }
     }
 
+    /**
+     * Replace a file atomically, so concurrent readers see either its complete previous or its
+     * complete new content, never a truncated or partially written file.
+     */
     public static function writeToFile(string $path, string $data): void
     {
-        self::mkdirp(dirname($path));
+        $dir = dirname($path);
+        self::mkdirp($dir);
 
-        if (file_put_contents($path, $data) === false) {
+        // rename() is only atomic within one file system, so write next to the target. The dot prefix
+        // keeps the temporary file out of CachePruner's tile and metadata patterns.
+        $tmpPath = $dir . '/.' . basename($path) . '.' . bin2hex(random_bytes(6)) . '.tmp';
+        $handle = @fopen($tmpPath, 'xb');
+        if ($handle === false) {
+            throw new RuntimeException('Could not write to file "' . $path . '"');
+        }
+
+        $written = fwrite($handle, $data) === strlen($data);
+        if (!fclose($handle) || !$written || !@rename($tmpPath, $path)) {
+            @unlink($tmpPath);
             throw new RuntimeException('Could not write to file "' . $path . '"');
         }
     }

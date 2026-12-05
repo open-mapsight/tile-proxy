@@ -153,7 +153,8 @@ final class CachePruner
         }
     }
 
-    private static function hasTiles(string $metadataPath): bool
+    /** @internal Whether any cache file of the tile that owns this metadata file exists. */
+    public static function hasTiles(string $metadataPath): bool
     {
         $tilePattern = '/^' . preg_quote(basename($metadataPath, '-.metadata'), '/') . '-.*-\d+$/D';
         foreach (new DirectoryIterator(dirname($metadataPath)) as $file) {

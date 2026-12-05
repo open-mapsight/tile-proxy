@@ -52,9 +52,14 @@ sending output.
 The configuration defines the behavior of the proxy.
 
 * `cacheServerPath`: Base directory for caching tiles and map assets.
-* `cacheLockTimeout`: (Raster tiles, optional) Maximum seconds to wait for a tile's exclusive cache lock.
+* `cacheLockTimeout`: (Raster tiles, optional) Maximum seconds to wait for a tile's cache lock.
   Defaults to `2.85` for compatibility; set it above the full upstream fetch and processing budget.
-* `ops`: (Raster tiles) Operation pipeline for bitmap tile requests.
+* `cacheSharedReads`: (Raster tiles, optional) Serve fresh cache hits under a shared lock, so concurrent requests
+  for the same tile do not queue behind each other. Defaults to `true`. Misses, refreshes, cooldowns and 404s still
+  take the exclusive lock and fetch upstream once. Set it to `false` for a custom `PipelineRunner` whose ops write
+  files outside `Result::checkpointCache()`.
+* `ops`: (Raster tiles) Operation pipeline for bitmap tile requests. Requests pass the tile as `x`, `y` and `z`
+  query parameters, which must be decimal integers of up to ten digits; anything else is answered with 400.
 * `mapAssetBasePath`: (Mapbox styles) URL path prefix for proxied style JSON, vector tiles, sprites, and glyphs.
 * `styles`: (Mapbox styles) Named style configurations for `MapboxStyleProxy`.
 * `laxContentTypes`: (Mapbox styles) When `true`, accept `application/octet-stream` for vector tile and glyph
@@ -189,7 +194,14 @@ For an upstream timeout of ten seconds plus tile processing, set `cacheLockTimeo
 ```
 
 Zero means a single non-blocking lock attempt. Negative or non-finite timeouts are rejected. Locks are closed on
-both successful requests and failures; the default remains 2.85 seconds for existing deployments.
+both successful requests and failures; the default remains 2.85 seconds for existing deployments. A waiting request
+retries after 0.5 ms, doubling up to every 10 ms. With `cacheSharedReads`, the shared attempt and a following
+exclusive attempt share this budget.
+
+Tiles and metadata are replaced atomically through a temporary `.<name>.<random>.tmp` file in the same directory,
+so other readers of the cache never see a partially written file. A process killed in the middle of a write can
+leave such a temporary file behind; the pruner does not remove these. A 404 that records nothing, such as a
+missing `file://` tile, removes its lock file again; a 4xx cooldown marker is kept until it is pruned.
 
 ### Error logging
 

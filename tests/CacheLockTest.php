@@ -195,6 +195,99 @@ class CacheLockTest extends TestCase
         $this->assertGreaterThan($oldTime, filemtime($this->metadataPath()));
     }
 
+    public function testWarmHitIsServedWhileAnotherReaderHoldsASharedLock(): void
+    {
+        Base::handleTileRequest($this->config(0));
+        $worker = $this->worker('hold-shared', $this->metadataPath(), 0, 1000000);
+        $this->assertSame("LOCKED\n", fgets($worker['pipes'][1]));
+
+        // Warm hits only read, so a concurrent reader of the same hot tile must not make this one queue.
+        $start = hrtime(true);
+        $response = Base::handleTileRequest($this->config(0.5));
+
+        $this->assertSame($this->tile, $response->body);
+        $this->assertLessThan(0.25, (hrtime(true) - $start) / 1e9);
+    }
+
+    public function testSharedReadsCanBeDisabled(): void
+    {
+        Base::handleTileRequest($this->config(0));
+        $worker = $this->worker('hold-shared', $this->metadataPath(), 0, 1000000);
+        $this->assertSame("LOCKED\n", fgets($worker['pipes'][1]));
+
+        $cfg = $this->config(0.05);
+        $cfg['cacheSharedReads'] = false;
+        try {
+            Base::handleTileRequest($cfg);
+            $this->fail('With cacheSharedReads disabled, every request needs the exclusive lock');
+        } catch (RuntimeException $error) {
+            $this->assertStringContainsString('Can not lock', $error->getMessage());
+        }
+    }
+
+    public function testLockWaiterWakesPromptlyAfterTheHolderReleases(): void
+    {
+        $worker = $this->worker('relay', $this->metadataPath(), 5, 70000);
+        $delays = [];
+        for ($round = 0; $round < 5; ++$round) {
+            $this->assertSame("LOCKED\n", fgets($worker['pipes'][1]));
+            // The holder releases 70 ms from now: between the 50 ms and 100 ms polls of a fixed 50 ms loop.
+            fwrite($worker['pipes'][0], "GO\n");
+
+            $lock = FileLock::acquire($this->metadataPath(), 2);
+            $acquiredAt = hrtime(true);
+            $this->assertNotNull($lock);
+            $lock->release();
+
+            $released = trim((string)fgets($worker['pipes'][1]));
+            $this->assertMatchesRegularExpression('/^RELEASED \d+$/D', $released);
+            $delays[] = ($acquiredAt - (int)substr($released, 9)) / 1e6;
+            fwrite($worker['pipes'][0], "NEXT\n");
+        }
+
+        sort($delays);
+        $this->assertLessThan(
+            15,
+            $delays[2],
+            'Median wake-up delay after release; all delays in ms: '
+            . implode(', ', array_map(static fn (float $d): string => sprintf('%.1f', $d), $delays))
+        );
+    }
+
+    public function testStaleTileIsNotRefreshedUnderASharedLock(): void
+    {
+        Base::handleTileRequest($this->config(0));
+        touch($this->tempDir . '/cache/0/0/0-source-0', time() - 7200);
+        file_put_contents($this->tempDir . '/tile', $this->tile . ' ');
+        $worker = $this->worker('hold-shared', $this->metadataPath(), 0, 1000000);
+        $this->assertSame("LOCKED\n", fgets($worker['pipes'][1]));
+
+        // Refreshing needs the exclusive lock, so a concurrent reader makes this request wait and time out.
+        try {
+            $response = Base::handleTileRequest($this->config(0.1));
+            $this->fail('A stale tile was refreshed while another request held a shared lock: ' . $response->body);
+        } catch (RuntimeException $error) {
+            $this->assertStringContainsString('Can not lock', $error->getMessage());
+        }
+        $this->assertSame($this->tile, file_get_contents($this->tempDir . '/cache/0/0/0-source-0'));
+    }
+
+    public function testWarmHitWaitsForAnInFlightExclusiveRequest(): void
+    {
+        Base::handleTileRequest($this->config(0));
+        $lock = FileLock::acquire($this->metadataPath(), 0);
+        $this->assertNotNull($lock);
+
+        try {
+            Base::handleTileRequest($this->config(0.05));
+            $this->fail('A warm hit must not read while another request holds the exclusive lock');
+        } catch (RuntimeException $error) {
+            $this->assertStringContainsString('Can not lock', $error->getMessage());
+        } finally {
+            $lock->release();
+        }
+    }
+
     private function config(float $timeout): array
     {
         return [

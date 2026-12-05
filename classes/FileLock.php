@@ -9,17 +9,28 @@ use RuntimeException;
 /** @internal */
 final class FileLock
 {
+    /** First retry delay in seconds; it doubles up to MAX_RETRY_DELAY. */
+    private const INITIAL_RETRY_DELAY = 0.0005;
+
+    /** Longest retry delay in seconds, which bounds how long a waiter oversleeps a release. */
+    private const MAX_RETRY_DELAY = 0.01;
+
     /** @param resource|null $handle */
     private function __construct(private mixed $handle)
     {
     }
 
-    public static function acquire(string $path, float $timeout, bool $create = true): ?self
+    /**
+     * @param bool $shared Take a shared lock: other shared holders are allowed, exclusive ones are not.
+     */
+    public static function acquire(string $path, float $timeout, bool $create = true, bool $shared = false): ?self
     {
         if (!is_finite($timeout) || $timeout < 0) {
             throw new InvalidArgumentException('Lock timeout must be finite and non-negative');
         }
 
+        $operation = ($shared ? LOCK_SH : LOCK_EX) | LOCK_NB;
+        $delay = self::INITIAL_RETRY_DELAY;
         $deadline = hrtime(true) / 1e9 + $timeout;
         do {
             if ($create) {
@@ -46,7 +57,7 @@ final class FileLock
                     throw new RuntimeException('Could not open lock file "' . $path . '"');
                 }
             } else {
-                if (flock($handle, LOCK_EX | LOCK_NB) && self::isCurrentFile($handle, $path)) {
+                if (flock($handle, $operation) && self::isCurrentFile($handle, $path)) {
                     return new self($handle);
                 }
 
@@ -58,7 +69,10 @@ final class FileLock
                 return null;
             }
 
-            usleep((int)min(50000, ceil($remaining * 1e6)));
+            // Back off exponentially: short holds (warm hits) are picked up within a millisecond or two,
+            // while long holds (upstream fetches) are polled at most every 10 ms.
+            usleep((int)ceil(min($delay, $remaining) * 1e6));
+            $delay = min($delay * 2, self::MAX_RETRY_DELAY);
         } while (true);
     }
 

@@ -56,6 +56,29 @@ class MetadataTest extends TestCase
         $this->assertEquals(['outer|inner|retryAt' => 123], $json);
     }
 
+    public function testSaveReplacesMetadataInsteadOfRewritingItInPlace(): void
+    {
+        $meta = new Metadata($this->tempFile);
+        $meta->{'source|last5xx'} = 100;
+        Metadata::save($meta);
+        // A reader that opened the previous metadata must never see it truncated or half rewritten.
+        $reader = fopen($this->tempFile, 'rb');
+
+        try {
+            $next = new Metadata($this->tempFile);
+            $next->{'source|last4xx'} = 200;
+            Metadata::save($next);
+
+            $this->assertSame('{"source|last5xx":100}', stream_get_contents($reader));
+            $this->assertSame(
+                ['source|last5xx' => 100, 'source|last4xx' => 200],
+                json_decode(file_get_contents($this->tempFile), true)
+            );
+        } finally {
+            fclose($reader);
+        }
+    }
+
     protected function setUp(): void
     {
         $this->tempFile = tempnam(sys_get_temp_dir(), 'metadata_test');

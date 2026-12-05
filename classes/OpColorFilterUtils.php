@@ -104,7 +104,8 @@ class OpColorFilterUtils
         $min = min($r, $g, $b);
         $l = ($max + $min) / 2;
         $d = $max - $min;
-        if ($d === 0) {
+        // Channels that are not 0 or 255 divide to floats, so a grey has a chroma of 0.0, not 0.
+        if ($d <= 0) {
             $h = $s = 0; // achromatic
         } else {
             $s = $d / (1 - abs(2 * $l - 1));
@@ -178,7 +179,8 @@ class OpColorFilterUtils
     public static function manipulatePixelsHsl($imageData, $callback): false|string
     {
         $image = imagecreatefromstring($imageData);
-        [$height, $width] = getimagesizefromstring($imageData);
+        $width = imagesx($image);
+        $height = imagesy($image);
 
         for ($x = 0; $x < $width; $x++) {
             for ($y = 0; $y < $height; $y++) {

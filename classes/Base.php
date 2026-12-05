@@ -45,7 +45,20 @@ class Base
         $cachePath = static::getCachePath($cfg, $reqArgs);
 
         $metadataPath = $cachePath . '-.metadata';
-        $lock = FileLock::acquire($metadataPath, (float)($cfg['cacheLockTimeout'] ?? 2.85));
+        $timeout = (float)($cfg['cacheLockTimeout'] ?? 2.85);
+
+        if (($cfg['cacheSharedReads'] ?? true) !== false) {
+            $start = hrtime(true);
+            $response = static::handleCachedTileRequest($cfg, $processorClass, $reqArgs, $cachePath, $metadataPath, $timeout);
+            if ($response !== null) {
+                return $response;
+            }
+
+            // Fetching, writing and 404s take the exclusive lock, within what is left of the lock budget.
+            $timeout = max(0.0, $timeout - (hrtime(true) - $start) / 1e9);
+        }
+
+        $lock = FileLock::acquire($metadataPath, $timeout);
         if ($lock === null) {
             if (isset($cfg['yoloOnLockTimeout']) && $cfg['yoloOnLockTimeout'] === true) {
                 @error_log('Yoloed lock for "' . $metadataPath . '"' . "\n");
@@ -74,13 +87,28 @@ class Base
             }
 
             $res->checkpointCache();
+            $response = static::buildTileResponse($res);
+
+            // A 404 that recorded nothing (no cooldown marker, no cache files) leaves nothing to keep:
+            // remove its lock file instead of leaving one behind for every missing tile requested.
+            if (
+                $lock !== null
+                && $response->isNotFound()
+                && Metadata::isEmpty($meta)
+                && !CachePruner::hasTiles($metadataPath)
+            ) {
+                static::removeLockFile($cfg, $metadataPath);
+                $metaSaved = true;
+                return $response;
+            }
+
             Metadata::save($meta);
             $metaSaved = true;
             if (!touch($metadataPath)) {
                 throw new RuntimeException('Could not update cache access time "' . $metadataPath . '"');
             }
 
-            return static::buildTileResponse($res);
+            return $response;
         } finally {
             if ($meta !== null && !$metaSaved) {
                 // Keep failure cooldowns recorded before the request failed.
@@ -90,6 +118,84 @@ class Base
                 }
             }
             $lock?->release();
+        }
+    }
+
+    /**
+     * Remove a tile's lock file while holding its lock, then the directories this leaves empty below
+     * the cache root. Waiters notice the unlinked inode in FileLock::acquire() and start over, and
+     * directories are recreated on demand, as after CachePruner::prune().
+     */
+    protected static function removeLockFile(array $cfg, string $metadataPath): void
+    {
+        if (!@unlink($metadataPath)) {
+            return;
+        }
+
+        $root = rtrim((string)$cfg['cacheServerPath'], '/');
+        $dir = dirname($metadataPath);
+        while (str_starts_with($dir, $root . '/') && @rmdir($dir)) {
+            $dir = dirname($dir);
+        }
+    }
+
+    /**
+     * Serve a cache hit under a shared lock, so concurrent requests for a hot tile do not queue behind
+     * one another. Returns null when the request has to fetch, write or answer 404; the caller then
+     * repeats it under the exclusive lock, which keeps one upstream fetch per tile.
+     *
+     * @param array<string, string|null> $reqArgs
+     * @throws Throwable
+     */
+    protected static function handleCachedTileRequest(
+        array  $cfg,
+        string $processorClass,
+        array  $reqArgs,
+        string $cachePath,
+        string $metadataPath,
+        float  $timeout
+    ): ?HttpResponse
+    {
+        // Without a metadata file nothing is cached yet: leave creating it to the exclusive path.
+        $lock = FileLock::acquire($metadataPath, $timeout, false, true);
+        if ($lock === null) {
+            return null;
+        }
+
+        try {
+            $meta = new Metadata($metadataPath, true);
+
+            /** @var Result $res */
+            $res = call_user_func(
+                [$processorClass, 'run'],
+                $cfg['ops'],
+                $reqArgs,
+                $cachePath,
+                new MetadataScope($meta, ''),
+                $cfg['upstreamHttp'] ?? []
+            );
+
+            if ($res->failure !== null) {
+                return null;
+            }
+
+            $res->checkpointCache();
+            if (Metadata::isWriteRequired($meta)) {
+                return null;
+            }
+
+            $response = static::buildTileResponse($res);
+            if ($response->isNotFound()) {
+                return null;
+            }
+
+            if (!touch($metadataPath)) {
+                throw new RuntimeException('Could not update cache access time "' . $metadataPath . '"');
+            }
+
+            return $response;
+        } finally {
+            $lock->release();
         }
     }
 
@@ -142,11 +248,29 @@ class Base
         })();
 
         return [
-            'x' => (string)$_GET['x'],
-            'y' => (string)$_GET['y'],
-            'z' => (string)$_GET['z'],
+            'x' => static::getTileCoordinate('x'),
+            'y' => static::getTileCoordinate('y'),
+            'z' => static::getTileCoordinate('z'),
             'prefix' => $prefix !== null ? (string)$prefix : null,
         ];
+    }
+
+    /**
+     * Coordinates become cache path segments and upstream URL parts, so only plain decimal integers
+     * are accepted. They are returned in canonical form so "007" and "7" share one cache entry.
+     */
+    protected static function getTileCoordinate(string $name): string
+    {
+        $value = $_GET[$name] ?? null;
+        if (is_int($value) && $value >= 0) {
+            return (string)$value;
+        }
+
+        if (!is_string($value) || preg_match('/^[0-9]{1,10}$/D', $value) !== 1) {
+            throw new UserException('Invalid tile coordinate "' . $name . '"');
+        }
+
+        return (string)(int)$value;
     }
 
     protected static function getCachePath(array $cfg, array $reqArgs): string
