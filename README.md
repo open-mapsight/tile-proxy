@@ -407,6 +407,8 @@ To punch cartographic fills (street interiors) and keep labels, turn off the edg
 }
 ```
 
+To tune `colorKey` parameters interactively (with a before/after split, pixel inspector, eyedropper, and JSONC export), open [`tools/tuner/tile-proxy-tuner.html`](tools/tuner/tile-proxy-tuner.html) directly in a browser — it runs completely offline and matches `ColorKeyOp`'s PHP GD math pixel-for-pixel.
+
 Leaflet, OpenLayers, and MapLibre can consume the proxied XYZ URL like any other raster tileset.
 
 If the WMS requires Basic auth, set `upstreamHttp.headers.Authorization` in the PHP bootstrap (not in committed JSONC). Some municipal WMS licenses also forbid local storage — disable or shorten `cacheServerTtl` when that applies.

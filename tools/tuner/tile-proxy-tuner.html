@@ -1,0 +1,1379 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-7PyhVGW62TwQtBacIPreM3CydJawsbk4rFgp039hSl0='; style-src 'sha256-JneOoeIVRsYDRtLUDA53bfsPEXUqWMZNnxBhmGkHYB4='; img-src data: blob:; connect-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Offline interactive colorKey tuner for open-mapsight/tile-proxy, pixel-exact with PHP ColorKeyOp.">
+<title>tile-proxy colorKey tuner</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='2' width='13' height='13' rx='2' fill='%23257de0'/%3E%3Crect x='17' y='2' width='13' height='13' rx='2' fill='%23aad3df'/%3E%3Crect x='2' y='17' width='13' height='13' rx='2' fill='%23cdebb0'/%3E%3Crect x='17' y='17' width='13' height='13' rx='2' fill='%23f47230'/%3E%3C/svg%3E">
+<style>:root {
+  color-scheme: light;
+  --page: #f6f5f2;
+  --surface: #ffffff;
+  --surface-2: #f1efea;
+  --text: #191919;
+  --text-2: #5f5f5f;
+  --border: rgba(11, 11, 11, 0.12);
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --accent: #1b64be;
+  --accent-ink: #ffffff;
+  --focus: #1b64be;
+  --good: #006c10;
+  --warn-ink: #8a5a00;
+  --bad: #b42318;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --checker-a: #ffffff;
+  --checker-b: #e4e1da;
+  --code-bg: #f4f2ee;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 4px 16px rgba(0, 0, 0, 0.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0e0e0e;
+    --surface: #191919;
+    --surface-2: #222222;
+    --text: #efefef;
+    --text-2: #a3a3a3;
+    --border: rgba(255, 255, 255, 0.12);
+    --grid: #303030;
+    --axis: #474747;
+    --accent: #6aabf1;
+    --accent-ink: #0b0b0b;
+    --focus: #84b9f3;
+    --good: #53c556;
+    --warn-ink: #f2b84b;
+    --bad: #ff7b72;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --checker-a: #2a2a2a;
+    --checker-b: #1d1d1d;
+    --code-bg: #121212;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0e0e0e;
+  --surface: #191919;
+  --surface-2: #222222;
+  --text: #efefef;
+  --text-2: #a3a3a3;
+  --border: rgba(255, 255, 255, 0.12);
+  --grid: #303030;
+  --axis: #474747;
+  --accent: #6aabf1;
+  --accent-ink: #0b0b0b;
+  --focus: #84b9f3;
+  --good: #53c556;
+  --warn-ink: #f2b84b;
+  --bad: #ff7b72;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --checker-a: #2a2a2a;
+  --checker-b: #1d1d1d;
+  --code-bg: #121212;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+h1, h2, h3 { line-height: 1.2; margin: 0; font-weight: 650; }
+h1 { font-size: 18px; white-space: nowrap; }
+h2 { font-size: 22px; letter-spacing: -0.01em; }
+h3 { font-size: 15px; }
+p { margin: 0; }
+a { color: var(--accent); }
+code, pre, .mono { font-family: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace; font-size: 13px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+
+.top {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 24px;
+  background: color-mix(in srgb, var(--page) 88%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border);
+}
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand svg { flex: none; }
+.brand .sub { color: var(--text-2); font-size: 13px; }
+.top nav { display: flex; gap: 4px; margin-left: auto; }
+.top nav a {
+  color: var(--text-2); text-decoration: none; padding: 6px 10px; border-radius: 6px; font-size: 14px;
+}
+.top nav a:hover { background: var(--surface-2); color: var(--text); }
+
+main { max-width: 1320px; margin: 0 auto; padding: 24px; }
+.section { margin-bottom: 48px; scroll-margin-top: 72px; }
+.section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 16px; }
+.section-head p { color: var(--text-2); max-width: 78ch; }
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.btn {
+  appearance: none; font: inherit; font-size: 13px; line-height: 1;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  padding: 7px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+}
+.btn:hover { background: var(--surface-2); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.ghost { background: transparent; }
+.btn.icon { padding: 5px 7px; min-width: 28px; }
+.btn[aria-pressed="true"] { background: var(--text); color: var(--surface); border-color: var(--text); }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; background: var(--surface); }
+.seg button {
+  appearance: none; font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--text-2);
+  padding: 6px 10px; cursor: pointer;
+}
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button[aria-pressed="true"] { background: var(--text); color: var(--surface); }
+select, input[type="text"], input[type="number"], textarea {
+  font: inherit; font-size: 13px; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px;
+}
+input[type="range"] { accent-color: var(--accent); width: 100%; }
+input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; }
+input[type="color"] {
+  width: 30px; height: 26px; padding: 0; border: 1px solid var(--border); border-radius: 5px; background: none; cursor: pointer;
+}
+
+/* --- tuner --- */
+.tuner-grid { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.controls { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field > label, .label { font-size: 12px; font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.op-list { display: flex; flex-direction: column; gap: 10px; }
+.op {
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  overflow: hidden;
+}
+.op.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.op-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px; background: var(--surface-2); }
+.op-head .name { font-weight: 650; font-size: 14px; margin-right: auto; }
+.op-body { padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.badge {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600;
+  padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-2); white-space: nowrap;
+}
+.badge.php { color: var(--good); border-color: color-mix(in srgb, var(--good) 45%, transparent); }
+.badge.ext { color: var(--warn-ink); border-color: color-mix(in srgb, var(--warn-ink) 45%, transparent); }
+.badge.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.slider { display: grid; grid-template-columns: 1fr 64px; gap: 8px; align-items: center; }
+.slider .k { grid-column: 1 / -1; display: flex; justify-content: space-between; font-size: 13px; }
+.slider .k span:last-child { color: var(--text-2); }
+.slider input[type="number"] { width: 64px; }
+.colors { display: flex; flex-direction: column; gap: 6px; }
+.color-row { display: flex; align-items: center; gap: 6px; }
+.color-row input[type="text"] { width: 92px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.hint { font-size: 12px; color: var(--text-2); }
+.err { font-size: 13px; color: var(--bad); }
+
+.preview-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.toolbar .grow { flex: 1 1 160px; min-width: 140px; }
+.split-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+.split-ctl input[type="range"] { flex: 1 1 auto; width: auto; min-width: 80px; }
+.preview { padding: 10px; }
+.stage {
+  position: relative; width: 100%; aspect-ratio: 3 / 2; border-radius: 6px; overflow: hidden;
+  touch-action: none; cursor: crosshair;
+}
+.stage.checker {
+  background-color: var(--checker-a);
+  background-image: conic-gradient(var(--checker-b) 25%, transparent 0 50%, var(--checker-b) 0 75%, transparent 0);
+  background-size: 16px 16px;
+}
+.stage.dark { background: #10161c; }
+.stage.aerial { background: linear-gradient(135deg, #4c6a3d 0%, #6f7f4a 30%, #8a7f62 55%, #55705a 80%, #3e5a4a 100%); }
+.stage.white { background: #ffffff; }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+.stage .split-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); pointer-events: none; }
+.stage .split-tag {
+  position: absolute; top: 8px; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px;
+  background: rgba(0, 0, 0, 0.62); color: #fff; pointer-events: none;
+}
+.stats { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13px; color: var(--text-2); padding: 0 2px; }
+.stats b { color: var(--text); font-weight: 600; }
+.inspector { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; font-size: 13px; min-height: 26px; }
+.swatch { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--border); display: inline-block; vertical-align: middle; }
+.export { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.export pre {
+  margin: 0; padding: 12px; background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px;
+  overflow-x: auto; white-space: pre; line-height: 1.55;
+}
+.parity-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+
+.notes { color: var(--text-2); font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.notes li { margin-bottom: 4px; }
+footer { max-width: 1320px; margin: 0 auto; padding: 8px 24px 40px; color: var(--text-2); font-size: 12px; }
+
+@media (max-width: 900px) {
+  .tuner-grid { grid-template-columns: 1fr; }
+  .preview-col { order: -1; }
+}
+@media (max-width: 640px) {
+  main { padding: 16px; }
+  .top { padding: 10px 16px; }
+  .brand .sub { display: none; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="2" y="2" width="13" height="13" rx="2" fill="#257de0"></rect>
+      <rect x="17" y="2" width="13" height="13" rx="2" fill="#aad3df"></rect>
+      <rect x="2" y="17" width="13" height="13" rx="2" fill="#cdebb0"></rect>
+      <rect x="17" y="17" width="13" height="13" rx="2" fill="#f47230"></rect>
+    </svg>
+    <div>
+      <h1>tile-proxy colorKey tuner</h1>
+      <p class="sub">Interactive <code>colorKey</code> pipeline tuner, pixel-exact with PHP <code>ColorKeyOp</code> · works completely offline</p>
+    </div>
+  </div>
+  <button id="theme-btn" class="btn ghost" type="button">Theme: auto</button>
+</header>
+<main>
+  <section id="tuner" class="section" aria-labelledby="tuner-h">
+    <div class="section-head">
+      <h2 id="tuner-h">ColorKey tuner</h2>
+      <p>Tune <code>colors</code>, <code>fuzz</code>, <code>fromEdges</code>, <code>soft</code>, <code>feather</code>, and <code>protectDarkerThan</code> against synthetic street-map tiles or your own local tile PNG. Each tile runs through the pipeline independently, matching PHP GD's 7-bit alpha arithmetic, and exports a ready-to-paste JSONC <code>ops</code> snippet.</p>
+    </div>
+    <div class="tuner-grid">
+      <aside class="panel controls" id="controls" aria-label="Op pipeline"></aside>
+      <div class="preview-col">
+        <div class="toolbar" id="preview-toolbar"></div>
+        <div class="panel preview">
+          <div class="stage checker" id="stage" role="img" aria-label="Before/after preview of map tiles">
+            <canvas id="cv-before" width="768" height="512"></canvas>
+            <canvas id="cv-after" width="768" height="512"></canvas>
+            <div class="split-line" id="split-line"></div>
+            <span class="split-tag" id="tag-before">before</span>
+            <span class="split-tag" id="tag-after">after</span>
+          </div>
+        </div>
+        <div class="stats" id="stats" role="status"></div>
+        <div class="inspector" id="inspector"><span class="hint">Hover the map to inspect pixels.</span></div>
+        <div class="panel export" id="export"></div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer>open-mapsight/tile-proxy · single self-contained file: zero network requests, strict hash-pinned CSP</footer>
+<script type="application/json" id="tp-data">{"golden":{"generator":"OpenMapsight\\TileProxy\\Ops\\ColorKeyOp (PHP GD)","alphaModel":"GD 7-bit alpha, exported as RGBA8 with a8 = 255 - ((a7 \u003c\u003c 1) + (a7 >> 6))","tiles":[{"z":13,"x":4335,"y":2696,"rgbaSha256":"4d6fc77535f2337b17d62f55bf5f725da5f3469b0cffe91a6f5a1fa73027774e"},{"z":14,"x":8670,"y":5392,"rgbaSha256":"7237f0557343e61adeed6e1c86ba04de19d7f974bf017f660724a2dfb3b791a2"},{"z":15,"x":17340,"y":10785,"rgbaSha256":"e0c3804c6a7007f4e88f102b918bde6e5d1b68ece631ee23214cddf99b8a40b4"},{"z":15,"x":17341,"y":10784,"rgbaSha256":"26ad0e0bb240ba0f7199b21dd32cc72230d0defbd053bd022ab4a128cc4a147c"},{"z":16,"x":34683,"y":21569,"rgbaSha256":"506e7b12c8b786457cefd9645a38ca594398f2fecc16524fd7062f9278898b9c"}],"cases":[{"name":"readme-stadtplan-ink","tile":{"z":15,"x":17341,"y":10784},"ops":[{"op":"colorKey","colors":["#ffffff","#fff8bd","#d0d0d0"],"fuzz":8,"fromEdges":false,"soft":true,"feather":2,"protectDarkerThan":80}],"rgbaSha256":"7105582f00bbd4732300ce8b169982727c6886a39c1a186b1a5f0757cbdb085d"},{"name":"hard-edge-flood-land","tile":{"z":15,"x":17341,"y":10784},"ops":[{"op":"colorKey","colors":["#f2efe9"],"fuzz":6}],"rgbaSha256":"cd6264eb3f7fd362c16b1f7b035ee51185c6e9cda1511315e487ef4c0ceb71a8"},{"name":"global-hard-key","tile":{"z":14,"x":8670,"y":5392},"ops":[{"op":"colorKey","colors":["#f2efe9","#cdebb0"],"fuzz":4,"fromEdges":false}],"rgbaSha256":"11d59c8bae5d79b21129074e4129df06252a28a5d850b8fdbf101440f0274d75"},{"name":"soft-global-fuzz-24","tile":{"z":15,"x":17340,"y":10785},"ops":[{"op":"colorKey","colors":["#ffffff","#fff8bd"],"fuzz":24,"fromEdges":false,"soft":true}],"rgbaSha256":"36bc07e5ae47c9a7e96d3ed850dda94a19a23cfc4c91567e745794bda5ceda43"},{"name":"edge-flood-soft-feather","tile":{"z":16,"x":34683,"y":21569},"ops":[{"op":"colorKey","colors":["#f2efe9"],"fuzz":12,"fromEdges":true,"soft":true,"feather":3}],"rgbaSha256":"99832b6d715d16d8664deada94463e25f07824c64a1a90c650626797f82d7192"},{"name":"protect-dark-ink-zero-feather","tile":{"z":15,"x":17341,"y":10784},"ops":[{"op":"colorKey","colors":["#ffffff","#d0d0d0"],"fuzz":32,"fromEdges":false,"soft":true,"protectDarkerThan":90}],"rgbaSha256":"deafbc631ece113b4ce33d9e3922a55e89ec67ae02d8c05976ec618c91add1c2"},{"name":"chained-edge-then-global","tile":{"z":14,"x":8670,"y":5392},"ops":[{"op":"colorKey","colors":["#f2efe9"],"fuzz":6,"fromEdges":true},{"op":"colorKey","colors":["#ffffff","#fff8bd"],"fuzz":8,"fromEdges":false,"soft":true,"feather":1,"protectDarkerThan":70}],"rgbaSha256":"2f637e8ba0a9ebae79717e6bf73ab18ee777837e9ff676299a26882ae1fb9878"}]}}</script>
+<script>/* Deterministic synthetic street-map tiles for offline colorKey tuning.
+ * Uses only IEEE-754 + - * / sqrt floor and 32-bit integer hashing.
+ * Pixels are GD words: (a7 << 24) | (r << 16) | (g << 8) | b, a7 0 = opaque. */
+(function (root) {
+  'use strict';
+
+  const CX = 8879043.0;
+  const CY = 5521755.0;
+  const TILE = 256;
+
+  const LAND = [242, 239, 233];
+  const PARK = [205, 235, 176];
+  const BUILDING = [217, 208, 201];
+  const BUILDING_LINE = [196, 184, 174];
+  const CASING = [208, 208, 208];
+  const MINOR = [255, 255, 255];
+  const PRIMARY = [255, 248, 189];
+  const WATER = [170, 211, 223];
+  const MOTORWAY = [233, 144, 160];
+  const MOTORWAY_CASING = [194, 110, 125];
+  const RAIL = [150, 150, 150];
+  const INK = [51, 51, 51];
+  const HALO = [255, 255, 255];
+
+  const PARKS = [[-300, 1900, 700, 380], [2300, -700, 520, 650], [1250, 250, 260, 330], [-2600, 300, 600, 900]];
+  const OKER = [[-900, 5200], [-1100, 3800], [-1350, 2600], [-1250, 1500], [-1180, 600], [-1220, -300],
+    [-1050, -1200], [-700, -2000], [-450, -3000], [-600, -4200], [-500, -5600]];
+  const BYPASS = [[-3700, -7000], [-3900, -2500], [-3850, 0], [-3600, 3000], [-3200, 7000]];
+  const RAILWAY = [[-2600, 4600], [-600, 2600], [700, 2050], [2400, 1500], [5200, 1300]];
+  const RADIALS = [[3, -4], [5, 1], [1, 5], [-4, 3], [-5, -1], [-1, -5]];
+
+  const FONT = {
+    A: [14, 17, 17, 31, 17, 17, 17], B: [30, 17, 17, 30, 17, 17, 30], C: [14, 17, 16, 16, 16, 17, 14],
+    D: [30, 17, 17, 17, 17, 17, 30], E: [31, 16, 16, 30, 16, 16, 31], F: [31, 16, 16, 30, 16, 16, 16],
+    G: [14, 17, 16, 23, 17, 17, 15], H: [17, 17, 17, 31, 17, 17, 17], I: [14, 4, 4, 4, 4, 4, 14],
+    J: [7, 2, 2, 2, 2, 18, 12], K: [17, 18, 20, 24, 20, 18, 17], L: [16, 16, 16, 16, 16, 16, 31],
+    M: [17, 27, 21, 21, 17, 17, 17], N: [17, 17, 25, 21, 19, 17, 17], O: [14, 17, 17, 17, 17, 17, 14],
+    P: [30, 17, 17, 30, 16, 16, 16], Q: [14, 17, 17, 17, 21, 18, 13], R: [30, 17, 17, 30, 20, 18, 17],
+    S: [15, 16, 16, 14, 1, 1, 30], T: [31, 4, 4, 4, 4, 4, 4], U: [17, 17, 17, 17, 17, 17, 14],
+    V: [17, 17, 17, 17, 17, 10, 4], W: [17, 17, 17, 21, 21, 21, 10], X: [17, 17, 10, 4, 10, 17, 17],
+    Y: [17, 17, 10, 4, 4, 4, 4], Z: [31, 1, 2, 4, 8, 16, 31], ' ': [0, 0, 0, 0, 0, 0, 0],
+  };
+
+  const LABELS = [
+    ['BRAUNSCHWEIG', 0, -120, 0, 14],
+    ['ALTSTADT', -150, 250, 15, 30],
+    ['BURGPLATZ', 60, -280, 16, 30],
+    ['OKER', -1260, 1400, 14, 30],
+    ['BUERGERPARK', -300, 1900, 14, 30],
+    ['WALLRING', 900, -820, 15, 30],
+    ['HBF', 700, 2150, 14, 30],
+    ['PRINZ ALBRECHT PARK', 2300, -700, 15, 30],
+  ];
+
+  function glyph(c) {
+    return FONT[c] || FONT[' '];
+  }
+
+  function hash3(a, b, seed) {
+    let h = (Math.imul(a, 374761393) + Math.imul(b, 668265263) + Math.imul(seed, 2246822519)) >>> 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+    return (h ^ (h >>> 16)) >>> 0;
+  }
+
+  function cov(sd, pw) {
+    const v = 0.5 - sd / pw;
+    return v < 0 ? 0 : v > 1 ? 1 : v;
+  }
+
+  function blend(c, l, k) {
+    if (k > 0) {
+      c[0] += (l[0] - c[0]) * k;
+      c[1] += (l[1] - c[1]) * k;
+      c[2] += (l[2] - c[2]) * k;
+    }
+  }
+
+  function polylineDist(px, py, pts) {
+    let best = Infinity;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const ax = pts[i][0];
+      const ay = pts[i][1];
+      const ex = pts[i + 1][0] - ax;
+      const ey = pts[i + 1][1] - ay;
+      const len2 = ex * ex + ey * ey;
+      let t = ((px - ax) * ex + (py - ay) * ey) / len2;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const qx = ax + t * ex;
+      const qy = ay + t * ey;
+      const ddx = px - qx;
+      const ddy = py - qy;
+      const d = Math.sqrt(ddx * ddx + ddy * ddy);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  function ringRadius(dx, dy, a, b, oy) {
+    const tx = dx / a;
+    const ty = (dy - oy) / b;
+    return Math.sqrt(tx * tx + ty * ty);
+  }
+
+  function zoomScale(z) {
+    let s = 1.0;
+    let i = z;
+    while (i < 16) { s *= 2.0; i++; }
+    while (i > 16) { s /= 2.0; i--; }
+    return s;
+  }
+
+  function sample(dx, dy, pw) {
+    const c = [LAND[0], LAND[1], LAND[2]];
+    const re = ringRadius(dx, dy, 1150.0, 950.0, -60.0);
+    const inner = re < 1.0;
+    const sp = inner ? 110.0 : 180.0;
+    let u, v;
+    if (inner) {
+      u = (4.0 * dx + 3.0 * dy) / 5.0;
+      v = (-3.0 * dx + 4.0 * dy) / 5.0;
+    } else {
+      u = (12.0 * dx + 5.0 * dy) / 13.0;
+      v = (-5.0 * dx + 12.0 * dy) / 13.0;
+    }
+    const iu = Math.floor(u / sp);
+    const iv = Math.floor(v / sp);
+    const fu = u - iu * sp;
+    const fv = v - iv * sp;
+
+    let park = 0.0;
+    for (const p of PARKS) {
+      const q = ringRadius(dx - p[0], dy - p[1], p[2], p[3], 0.0);
+      const k = cov((q - 1.0) * Math.min(p[2], p[3]), pw);
+      if (k > park) park = k;
+    }
+
+    const h = hash3(iu | 0, iv | 0, inner ? 7 : 3);
+    if (h % 7 !== 0) {
+      const m = 14.0 + ((h >>> 3) % 18);
+      const half = sp / 2.0;
+      let x0 = m, x1 = sp - m, y0 = m, y1 = sp - m;
+      if (((h >>> 8) & 1) === 1) {
+        if (fu < half) x1 = half - 4.0; else x0 = half + 4.0;
+      }
+      if (((h >>> 9) & 1) === 1) {
+        if (fv < half) y1 = half - 4.0; else y0 = half + 4.0;
+      }
+      const cxr = (x0 + x1) / 2.0;
+      const cyr = (y0 + y1) / 2.0;
+      const qx = Math.abs(fu - cxr) - (x1 - x0) / 2.0;
+      const qy = Math.abs(fv - cyr) - (y1 - y0) / 2.0;
+      const ox = Math.max(qx, 0.0);
+      const oy = Math.max(qy, 0.0);
+      const sd = Math.sqrt(ox * ox + oy * oy) + Math.min(Math.max(qx, qy), 0.0);
+      blend(c, BUILDING, cov(sd, pw) * (1.0 - park));
+      blend(c, BUILDING_LINE, cov(Math.abs(sd) - 0.75, pw) * (1.0 - park));
+    }
+
+    blend(c, PARK, park);
+
+    const du = Math.min(fu, sp - fu);
+    const dv = Math.min(fv, sp - fv);
+    const ds = Math.min(du, dv);
+    blend(c, CASING, cov(ds - 8.5, pw) * (1.0 - park));
+    blend(c, MINOR, cov(ds - 5.0, pw) * (1.0 - park));
+
+    blend(c, RAIL, cov(polylineDist(dx, dy, RAILWAY) - 3.0, pw));
+
+    const dw = polylineDist(dx, dy, OKER) - 26.0;
+    const dring = Math.abs(re - 1.0) * 1000.0 - 22.0;
+    blend(c, WATER, cov(Math.min(dw, dring), pw));
+
+    const rw = ringRadius(dx, dy, 1330.0, 1120.0, -40.0);
+    let dp = Math.abs(rw - 1.0) * 1225.0;
+    for (const r of RADIALS) {
+      const mag = Math.sqrt(r[0] * r[0] + r[1] * r[1]);
+      const ux = r[0] / mag;
+      const uy = r[1] / mag;
+      const t = dx * ux + dy * uy;
+      let d;
+      if (t > 1000.0) {
+        d = Math.abs(dx * uy - dy * ux);
+      } else {
+        const ex = dx - ux * 1000.0;
+        const ey = dy - uy * 1000.0;
+        d = Math.sqrt(ex * ex + ey * ey);
+      }
+      if (d < dp) dp = d;
+    }
+    blend(c, CASING, cov(dp - 14.5, pw));
+    blend(c, PRIMARY, cov(dp - 10.0, pw));
+
+    const dm = polylineDist(dx, dy, BYPASS);
+    blend(c, MOTORWAY_CASING, cov(dm - 17.0, pw));
+    blend(c, MOTORWAY, cov(dm - 13.0, pw));
+    return c;
+  }
+
+  function quantize(v) {
+    const f = Math.floor(v + 0.5);
+    return f < 0 ? 0 : f > 255 ? 255 : f;
+  }
+
+  function placeLabels(z, scale) {
+    const k = z >= 15 ? 2 : 1;
+    return LABELS.filter((l) => z >= l[3] && z <= l[4]).map(([text, ax, ay]) => {
+      const chars = Array.from(text).map(glyph);
+      const w = chars.length * 6 * k - k;
+      const gx = Math.floor((CX + ax) / scale);
+      const gy = Math.floor((CY + ay) / scale);
+      return { chars, x0: gx - Math.trunc(w / 2), y0: gy - Math.trunc((7 * k) / 2), w, k };
+    });
+  }
+
+  function inkAt(l, gx, gy) {
+    const lx = gx - l.x0;
+    const ly = gy - l.y0;
+    if (lx < 0 || ly < 0 || lx >= l.w || ly >= 7 * l.k) return false;
+    const cell = 6 * l.k;
+    const ci = Math.floor(lx / cell);
+    const col = Math.floor((lx % cell) / l.k);
+    if (col >= 5) return false;
+    const row = Math.floor(ly / l.k);
+    return ((l.chars[ci][row] >> (4 - col)) & 1) === 1;
+  }
+
+  /** Render tile (z, x, y) → { width, height, px: Uint32Array } (opaque GD words). */
+  function renderTile(z, x, y) {
+    const scale = zoomScale(z);
+    const tx0 = x * TILE - 1;
+    const ty0 = y * TILE - 1;
+    const labels = placeLabels(z, scale).filter(
+      (l) => l.x0 < tx0 + TILE + 2 && l.x0 + l.w > tx0 && l.y0 < ty0 + TILE + 2 && l.y0 + 7 * l.k > ty0,
+    );
+    const px = new Uint32Array(TILE * TILE);
+    for (let py = 0; py < TILE; py++) {
+      const gy = y * TILE + py;
+      const dy = (gy + 0.5) * scale - CY;
+      for (let pxi = 0; pxi < TILE; pxi++) {
+        const gx = x * TILE + pxi;
+        const dx = (gx + 0.5) * scale - CX;
+        const c = sample(dx, dy, scale);
+        let r = quantize(c[0]), g = quantize(c[1]), b = quantize(c[2]);
+        if (labels.length) {
+          if (labels.some((l) => inkAt(l, gx, gy))) {
+            [r, g, b] = INK;
+          } else {
+            let halo = false;
+            for (let ny = -1; ny <= 1 && !halo; ny++) {
+              for (let nx = -1; nx <= 1; nx++) {
+                if ((nx !== 0 || ny !== 0) && labels.some((l) => inkAt(l, gx + nx, gy + ny))) {
+                  halo = true;
+                  break;
+                }
+              }
+            }
+            if (halo) [r, g, b] = HALO;
+          }
+        }
+        px[py * TILE + pxi] = (r << 16) | (g << 8) | b;
+      }
+    }
+    return { width: TILE, height: TILE, px };
+  }
+
+  function centerTile(z) {
+    const s = zoomScale(z);
+    return [Math.floor(CX / s / TILE), Math.floor(CY / s / TILE)];
+  }
+
+  const api = { CX, CY, TILE, hash3, zoomScale, sample, renderTile, centerTile };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.TPSynth = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* Raster-op pipeline — exact JavaScript twin of OpenMapsight\TileProxy\Ops\ColorKeyOp.
+ * Uses PHP GD pixel words with 7-bit alpha (0 = opaque, 127 = transparent). */
+(function (root) {
+  'use strict';
+
+  const ALPHA_MAX = 127;
+
+  const red = (p) => (p >>> 16) & 0xff;
+  const green = (p) => (p >>> 8) & 0xff;
+  const blue = (p) => p & 0xff;
+  const alpha = (p) => (p >>> 24) & 0x7f;
+  const pack = (r, g, b, a) => ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+  const a7ToA8 = (a7) => 255 - ((a7 << 1) + (a7 >> 6));
+  const a8ToA7 = (a8) => ALPHA_MAX - (a8 >> 1);
+
+  /* PHP casts used by ColorKeyOp::parseOptions() */
+  function phpInt(v) {
+    if (v === null || v === undefined || v === false) return 0;
+    if (v === true) return 1;
+    if (typeof v === 'number') return Number.isFinite(v) ? Math.trunc(v) : 0;
+    const m = /^\s*([+-]?\d+(\.\d*)?([eE][+-]?\d+)?)/.exec(String(v));
+    return m ? Math.trunc(Number(m[1])) : 0;
+  }
+  function phpBool(v) {
+    if (Array.isArray(v)) return v.length > 0;
+    if (typeof v === 'string') return v !== '' && v !== '0';
+    return Boolean(v);
+  }
+
+  function parseHex(v) {
+    if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) return null;
+    return [parseInt(v.slice(1, 3), 16), parseInt(v.slice(3, 5), 16), parseInt(v.slice(5, 7), 16)];
+  }
+  function parseHexList(raw, what) {
+    const list = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? Object.values(raw) : null;
+    if (!list) throw new Error(`${what} must be a list`);
+    return list.map((c) => {
+      const p = parseHex(c);
+      if (!p) throw new Error(`${what} must be #RRGGBB`);
+      return p;
+    });
+  }
+
+  function colorKeyOptions(cfg) {
+    let colors;
+    try {
+      colors = parseHexList(cfg.colors ?? [], 'colorKey colors');
+    } catch (e) {
+      throw new Error('colorKey colors must be #RRGGBB');
+    }
+    const fuzz = phpInt(cfg.fuzz ?? 0);
+    const fromEdges = cfg.fromEdges == null ? true : phpBool(cfg.fromEdges);
+    const soft = cfg.soft == null ? false : phpBool(cfg.soft);
+    const feather = cfg.feather == null ? 0 : phpInt(cfg.feather);
+    if (feather < 0) throw new Error('colorKey feather must be >= 0');
+    let protect = null;
+    if (cfg.protectDarkerThan != null) {
+      protect = phpInt(cfg.protectDarkerThan);
+      if (protect < 0 || protect > 255) throw new Error('colorKey protectDarkerThan must be 0-255');
+    }
+    return { colors, fuzz, fromEdges, soft, feather, protect };
+  }
+
+  function minChebyshev(r, g, b, colors) {
+    let best = 255;
+    for (const c of colors) {
+      const d = Math.max(Math.abs(r - c[0]), Math.abs(g - c[1]), Math.abs(b - c[2]));
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  function isKeyPixel(p, colors, fuzz) {
+    if (alpha(p) >= ALPHA_MAX) return false;
+    return minChebyshev(red(p), green(p), blue(p), colors) <= fuzz;
+  }
+
+  function softGdAlpha(distance, fuzz) {
+    if (distance === 0) return ALPHA_MAX;
+    if (fuzz <= 0 || distance >= fuzz) return 0;
+    return Math.round((1.0 - distance / fuzz) * 127.0);
+  }
+
+  function globalTargets(img, o) {
+    const out = [];
+    for (let i = 0; i < img.px.length; i++) if (isKeyPixel(img.px[i], o.colors, o.fuzz)) out.push(i);
+    return out;
+  }
+
+  function edgeFloodTargets(img, o) {
+    const w = img.width, h = img.height, px = img.px;
+    const visited = new Uint8Array(px.length);
+    const queue = [];
+    const enqueue = (x, y) => {
+      if (x < 0 || y < 0 || x >= w || y >= h) return;
+      const i = y * w + x;
+      if (visited[i]) return;
+      visited[i] = 1;
+      queue.push(i);
+    };
+    const key = (x, y) => isKeyPixel(px[y * w + x], o.colors, o.fuzz);
+    for (let x = 0; x < w; x++) {
+      if (key(x, 0)) enqueue(x, 0);
+      if (key(x, h - 1)) enqueue(x, h - 1);
+    }
+    for (let y = 0; y < h; y++) {
+      if (key(0, y)) enqueue(0, y);
+      if (key(w - 1, y)) enqueue(w - 1, y);
+    }
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (alpha(px[y * w + x]) < ALPHA_MAX) continue;
+        enqueue(x + 1, y);
+        enqueue(x - 1, y);
+        enqueue(x, y + 1);
+        enqueue(x, y - 1);
+      }
+    }
+    const targets = [];
+    for (let head = 0; head < queue.length; head++) {
+      const i = queue[head];
+      const x = i % w, y = (i - x) / w;
+      if (!key(x, y)) continue;
+      targets.push(i);
+      const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (const [dx, dy] of nb) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const ni = ny * w + nx;
+        if (visited[ni] || !key(nx, ny)) continue;
+        visited[ni] = 1;
+        queue.push(ni);
+      }
+    }
+    return targets;
+  }
+
+  function featherAlpha(img, passes) {
+    const w = img.width, h = img.height;
+    let opacity = new Int32Array(img.px.length);
+    for (let i = 0; i < img.px.length; i++) opacity[i] = ALPHA_MAX - alpha(img.px[i]);
+    let next = new Int32Array(opacity);
+    for (let p = 0; p < passes; p++) {
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          let sum = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            const ny = Math.min(Math.max(y + dy, 0), h - 1);
+            for (let dx = -1; dx <= 1; dx++) {
+              const nx = Math.min(Math.max(x + dx, 0), w - 1);
+              const k = Math.abs(dx) + Math.abs(dy);
+              sum += opacity[ny * w + nx] * (k === 0 ? 4 : k === 1 ? 2 : 1);
+            }
+          }
+          next[y * w + x] = Math.floor((sum + 8) / 16);
+        }
+      }
+      const t = opacity; opacity = next; next = t;
+    }
+    for (let i = 0; i < img.px.length; i++) {
+      const p = img.px[i];
+      img.px[i] = pack(red(p), green(p), blue(p), ALPHA_MAX - opacity[i]);
+    }
+  }
+
+  function protectDark(img, maxLum) {
+    for (let i = 0; i < img.px.length; i++) {
+      const p = img.px[i];
+      const a = alpha(p);
+      if (a === 0 || a === ALPHA_MAX) continue;
+      const lum = Math.floor((red(p) * 299 + green(p) * 587 + blue(p) * 114) / 1000);
+      if (lum > maxLum) continue;
+      img.px[i] = pack(red(p), green(p), blue(p), 0);
+    }
+  }
+
+  function colorKey(img, o) {
+    if (!o.colors.length) throw new Error('colorKey requires `colors`');
+    const targets = o.fromEdges ? edgeFloodTargets(img, o) : globalTargets(img, o);
+    for (const i of targets) {
+      const p = img.px[i];
+      const r = red(p), g = green(p), b = blue(p);
+      const a = o.soft ? softGdAlpha(minChebyshev(r, g, b, o.colors), o.fuzz) : ALPHA_MAX;
+      img.px[i] = pack(r, g, b, a);
+    }
+    if (o.feather > 0) featherAlpha(img, o.feather);
+    if (o.protect !== null) protectDark(img, o.protect);
+  }
+
+  /** Parse one op config -> apply(img) closure (throws the PHP error text). */
+  function parseOp(cfg) {
+    const op = cfg && cfg.op;
+    switch (op) {
+      case 'colorKey': {
+        const o = colorKeyOptions(cfg);
+        return (img) => colorKey(img, o);
+      }
+      case 'colorFilter':
+        throw new Error('colorFilter runs on Imagick in PHP; this tuner previews GD colorKey ops');
+      default:
+        throw new Error(`No op handler for \`${op}\``);
+    }
+  }
+
+  function cloneImage(img) {
+    return { width: img.width, height: img.height, px: new Uint32Array(img.px) };
+  }
+
+  function applyOps(img, list) {
+    for (const cfg of list) parseOp(cfg)(img);
+    return img;
+  }
+
+  function fromRgba8(width, height, rgba) {
+    const px = new Uint32Array(width * height);
+    for (let i = 0; i < px.length; i++) {
+      px[i] = pack(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], a8ToA7(rgba[i * 4 + 3]));
+    }
+    return { width, height, px };
+  }
+
+  function toRgba8(img) {
+    const out = new Uint8Array(img.px.length * 4);
+    for (let i = 0; i < img.px.length; i++) {
+      const p = img.px[i];
+      out[i * 4] = red(p);
+      out[i * 4 + 1] = green(p);
+      out[i * 4 + 2] = blue(p);
+      out[i * 4 + 3] = a7ToA8(alpha(p));
+    }
+    return out;
+  }
+
+  function alphaCounts(img) {
+    let transparent = 0, partial = 0;
+    for (let i = 0; i < img.px.length; i++) {
+      const a = alpha(img.px[i]);
+      if (a === ALPHA_MAX) transparent++;
+      else if (a > 0) partial++;
+    }
+    return { transparent, partial };
+  }
+
+  /* --- SHA-256 (FIPS 180-4), for golden-hash checks without crypto.subtle --- */
+  const K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+  function sha256Hex(bytes) {
+    const len = bytes.length;
+    const total = Math.ceil((len + 9) / 64) * 64;
+    const buf = new Uint8Array(total);
+    buf.set(bytes);
+    buf[len] = 0x80;
+    const bits = len * 8;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(total - 8, Math.floor(bits / 0x100000000));
+    dv.setUint32(total - 4, bits >>> 0);
+    const H = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    const W = new Uint32Array(64);
+    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+    for (let off = 0; off < total; off += 64) {
+      for (let t = 0; t < 16; t++) W[t] = dv.getUint32(off + t * 4);
+      for (let t = 16; t < 64; t++) {
+        const s0 = rotr(W[t - 15], 7) ^ rotr(W[t - 15], 18) ^ (W[t - 15] >>> 3);
+        const s1 = rotr(W[t - 2], 17) ^ rotr(W[t - 2], 19) ^ (W[t - 2] >>> 10);
+        W[t] = (W[t - 16] + s0 + W[t - 7] + s1) >>> 0;
+      }
+      let [a, b, c, d, e, f, g, h] = H;
+      for (let t = 0; t < 64; t++) {
+        const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const t1 = (h + S1 + ch + K[t] + W[t]) >>> 0;
+        const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      H[0] += a; H[1] += b; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
+    }
+    return Array.from(H, (x) => x.toString(16).padStart(8, '0')).join('');
+  }
+
+  const api = {
+    ALPHA_MAX, red, green, blue, alpha, pack, a7ToA8, a8ToA7,
+    parseHex, colorKeyOptions, softGdAlpha, parseOp, applyOps, cloneImage, fromRgba8, toRgba8, alphaCounts, sha256Hex,
+  };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.TPOps = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* tile-proxy colorKey tuner UI. Depends on TPSynth (synth.js) and TPOps (ops.js).
+ * No network, no storage beyond an optional theme preference. */
+(function () {
+  'use strict';
+  const S = window.TPSynth;
+  const O = window.TPOps;
+  const DATA = JSON.parse(document.getElementById('tp-data').textContent);
+
+  // ---------- tiny DOM helpers ----------
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === false || v == null) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'text') el.textContent = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : String(v));
+    }
+    for (const kid of kids.flat()) {
+      if (kid == null || kid === false) continue;
+      el.append(kid instanceof Node ? kid : String(kid));
+    }
+    return el;
+  }
+  const $ = (id) => document.getElementById(id);
+  const hex2 = (n) => n.toString(16).padStart(2, '0');
+  const rgbHex = (r, g, b) => `#${hex2(r)}${hex2(g)}${hex2(b)}`;
+
+  // ---------- theme ----------
+  const THEMES = ['auto', 'light', 'dark'];
+  let theme = 'auto';
+  try { theme = localStorage.getItem('tp-theme') || 'auto'; } catch (e) { /* storage unavailable */ }
+  if (!THEMES.includes(theme)) theme = 'auto';
+  function applyTheme() {
+    if (theme === 'auto') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', theme);
+    $('theme-btn').textContent = `Theme: ${theme}`;
+    try { localStorage.setItem('tp-theme', theme); } catch (e) { /* ignore */ }
+  }
+  $('theme-btn').addEventListener('click', () => {
+    theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+    applyTheme();
+  });
+  applyTheme();
+
+  // =====================================================================
+  // Tuner
+  // =====================================================================
+  const defaultColorKey = () => ({ op: 'colorKey', colors: ['#ffffff'], fuzz: 8, fromEdges: false, soft: true, feather: 1 });
+  const OP_HELP = 'Knock out key colours (PHP ColorKeyOp): Chebyshev distance <= fuzz, flood from tile edges or global, optional soft alpha ramp, feather blur, and dark-ink protection.';
+  const PRESETS = [
+    { id: 'readme-ink', name: 'README "stadtplan ink" overlay', ops: [{ op: 'colorKey', colors: ['#ffffff', '#fff8bd', '#d0d0d0'], fuzz: 8, fromEdges: false, soft: true, feather: 2, protectDarkerThan: 80 }] },
+    { id: 'land', name: 'Hard edge-flood of land', ops: [{ op: 'colorKey', colors: ['#f2efe9'], fuzz: 6 }] },
+    { id: 'aerial-nodata', name: 'README aerial nodata (#000000)', ops: [{ op: 'colorKey', colors: ['#000000'], fuzz: 8 }] },
+    { id: 'soft24', name: 'Soft global key, fuzz 24', ops: [{ op: 'colorKey', colors: ['#ffffff', '#fff8bd'], fuzz: 24, fromEdges: false, soft: true }] },
+    { id: 'none', name: 'No ops (source tile)', ops: [] },
+  ];
+
+  const state = {
+    zoom: 15,
+    backdrop: 'aerial',
+    split: 50,
+    ops: JSON.parse(JSON.stringify(PRESETS[0].ops)),
+    preset: 'readme-ink',
+    selected: 0,
+    eyedrop: false,
+    prefix: 'ink',
+    customTile: null, // { name, img } when a local image is loaded
+  };
+  const COLS = 3, ROWS = 2, T = 256;
+  const baseCache = new Map();
+  let processed = [];
+  let lastError = null;
+
+  function viewTiles(z) {
+    const [cx, cy] = S.centerTile(z);
+    const out = [];
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) out.push({ x: cx - 1 + c, y: cy - 1 + r, col: c, row: r });
+    return out;
+  }
+  function baseTiles(z) {
+    if (state.customTile) {
+      return [{ x: 0, y: 0, col: 0, row: 0, img: state.customTile.img, label: state.customTile.name }];
+    }
+    if (!baseCache.has(z)) {
+      baseCache.set(z, viewTiles(z).map((t) => ({ ...t, img: S.renderTile(z, t.x, t.y) })));
+    }
+    return baseCache.get(z);
+  }
+
+  function resizeCanvases(w, hPx) {
+    for (const id of ['cv-before', 'cv-after']) {
+      const c = $(id);
+      if (c.width !== w || c.height !== hPx) { c.width = w; c.height = hPx; }
+    }
+  }
+
+  function drawTiles(canvas, list, key) {
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (const t of list) {
+      const img = t[key];
+      const rgba = O.toRgba8(img);
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer), img.width, img.height), t.col * T, t.row * T);
+    }
+  }
+
+  let pending = false;
+  function schedule() {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; renderPreview(); });
+  }
+
+  function renderPreview() {
+    const base = baseTiles(state.zoom);
+    const canvasW = state.customTile ? state.customTile.img.width : COLS * T;
+    const canvasH = state.customTile ? state.customTile.img.height : ROWS * T;
+    resizeCanvases(canvasW, canvasH);
+    const t0 = performance.now();
+    lastError = null;
+    try {
+      processed = base.map((t) => ({ ...t, out: O.applyOps(O.cloneImage(t.img), state.ops) }));
+    } catch (e) {
+      lastError = e.message;
+      processed = base.map((t) => ({ ...t, out: t.img }));
+    }
+    const ms = performance.now() - t0;
+    drawTiles($('cv-before'), base, 'img');
+    drawTiles($('cv-after'), processed, 'out');
+    let tr = 0, pa = 0, total = 0;
+    for (const p of processed) {
+      const c = O.alphaCounts(p.out);
+      tr += c.transparent;
+      pa += c.partial;
+      total += p.out.px.length;
+    }
+    const st = $('stats');
+    st.replaceChildren(
+      h('span', {}, 'transparent ', h('b', { text: `${((tr / total) * 100).toFixed(1)}%` })),
+      h('span', {}, 'partial alpha ', h('b', { text: `${((pa / total) * 100).toFixed(1)}%` })),
+      h('span', {}, 'pipeline ', h('b', { text: `${ms.toFixed(0)} ms` }),
+        state.customTile
+          ? ` for ${state.customTile.name} (${state.customTile.img.width}x${state.customTile.img.height})`
+          : ` for ${processed.length} tiles, each processed on its own like tile-proxy`),
+    );
+    $('op-error').textContent = lastError ? `Warning: ${lastError}` : '';
+    renderExport();
+  }
+
+  // ---------- controls ----------
+  function slider(label, value, min, max, step, onInput, unit) {
+    const num = h('input', { type: 'number', min, max, step, value, 'aria-label': `${label} value` });
+    const rng = h('input', { type: 'range', min, max, step, value, 'aria-label': label });
+    const shown = h('span', { text: `${value}${unit || ''}` });
+    const set = (v) => {
+      let n = Number(v);
+      if (!Number.isFinite(n)) return;
+      n = Math.min(max, Math.max(min, Math.round(n)));
+      rng.value = n; num.value = n; shown.textContent = `${n}${unit || ''}`;
+      onInput(n);
+    };
+    rng.addEventListener('input', () => set(rng.value));
+    num.addEventListener('change', () => set(num.value));
+    return h('div', { class: 'slider' }, h('div', { class: 'k' }, h('span', { text: label }), shown), rng, num);
+  }
+
+  function check(label, value, onChange) {
+    const cb = h('input', { type: 'checkbox' });
+    cb.checked = value;
+    cb.addEventListener('change', () => onChange(cb.checked));
+    return h('label', { class: 'check' }, cb, label);
+  }
+
+  function colorInput(value, onChange, label) {
+    const pick = h('input', { type: 'color', value, 'aria-label': `${label} colour picker` });
+    const txt = h('input', { type: 'text', value, 'aria-label': `${label} hex`, spellcheck: 'false' });
+    pick.addEventListener('input', () => { txt.value = pick.value; onChange(pick.value); });
+    txt.addEventListener('change', () => {
+      const v = txt.value.trim();
+      if (O.parseHex(v)) { pick.value = v.toLowerCase(); onChange(v.toLowerCase()); }
+      else txt.value = pick.value;
+    });
+    return [pick, txt];
+  }
+
+  function colorList(op, key, label) {
+    const box = h('div', { class: 'colors' });
+    op[key].forEach((c, i) => {
+      const [pick, txt] = colorInput(c, (v) => { op[key][i] = v; changed(); }, `${label} ${i + 1}`);
+      const rm = h('button', { class: 'btn icon', type: 'button', 'aria-label': `Remove ${label} ${i + 1}`, text: '×',
+        onclick: () => { op[key].splice(i, 1); changed(true); } });
+      box.append(h('div', { class: 'color-row' }, pick, txt, op[key].length > 1 ? rm : null));
+    });
+    const add = h('button', { class: 'btn', type: 'button', text: '+ colour', onclick: () => { op[key].push('#ffffff'); changed(true); } });
+    const drop = h('button', {
+      class: 'btn', type: 'button', 'aria-pressed': String(state.eyedrop === true && state.ops[state.selected] === op),
+      text: 'Pick from map', onclick: () => {
+        const on = !(state.eyedrop && state.ops[state.selected] === op);
+        state.eyedrop = on; state.selected = state.ops.indexOf(op);
+        renderControls();
+      },
+    });
+    return h('div', { class: 'field' }, h('span', { class: 'label', text: label }), box, h('div', { class: 'row' }, add, drop));
+  }
+
+  function opBody(op) {
+    const b = [];
+    if (op.op === 'colorKey') {
+      b.push(colorList(op, 'colors', 'Key colours'));
+      b.push(slider('fuzz (Chebyshev distance)', op.fuzz ?? 0, 0, 96, 1, (v) => { op.fuzz = v; changed(); }));
+      b.push(check('fromEdges: flood from tile border (default)', op.fromEdges !== false, (v) => { if (v) delete op.fromEdges; else op.fromEdges = false; changed(); }));
+      b.push(check('soft: alpha ramps with distance', !!op.soft, (v) => { if (v) op.soft = true; else delete op.soft; changed(); }));
+      b.push(slider('feather (blur passes)', op.feather ?? 0, 0, 6, 1, (v) => { if (v) op.feather = v; else delete op.feather; changed(); }));
+      b.push(check('protectDarkerThan: keep dark ink opaque', op.protectDarkerThan != null, (v) => { if (v) op.protectDarkerThan = 80; else delete op.protectDarkerThan; changed(true); }));
+      if (op.protectDarkerThan != null) b.push(slider('protect luminance <=', op.protectDarkerThan, 0, 255, 1, (v) => { op.protectDarkerThan = v; changed(); }));
+      b.push(h('p', { class: 'hint', text: OP_HELP }));
+    } else {
+      b.push(h('p', { class: 'err', text: `Unsupported op ${op.op}` }));
+    }
+    return b;
+  }
+
+  function changed(rebuild) {
+    state.preset = 'custom';
+    $('preset').value = 'custom';
+    if (rebuild) renderControls();
+    schedule();
+  }
+
+  function renderControls() {
+    const list = $('op-list');
+    list.replaceChildren();
+    state.ops.forEach((op, i) => {
+      const move = (d) => {
+        const j = i + d;
+        if (j < 0 || j >= state.ops.length) return;
+        [state.ops[i], state.ops[j]] = [state.ops[j], state.ops[i]];
+        state.selected = j;
+        changed(true);
+      };
+      const head = h('div', { class: 'op-head' },
+        h('span', { class: 'name', text: `${i + 1}. ${op.op}` }),
+        h('span', { class: 'badge php', text: 'ColorKeyOp' }),
+        h('button', { class: 'btn icon', type: 'button', 'aria-label': 'Move up', text: '↑', disabled: i === 0, onclick: () => move(-1) }),
+        h('button', { class: 'btn icon', type: 'button', 'aria-label': 'Move down', text: '↓', disabled: i === state.ops.length - 1, onclick: () => move(1) }),
+        h('button', { class: 'btn icon', type: 'button', 'aria-label': `Remove ${op.op}`, text: '×', onclick: () => { state.ops.splice(i, 1); state.selected = 0; changed(true); } }),
+      );
+      const card = h('div', { class: `op${i === state.selected ? ' selected' : ''}` }, head, h('div', { class: 'op-body' }, opBody(op)));
+      card.addEventListener('focusin', () => { if (state.selected !== i) { state.selected = i; list.querySelectorAll('.op').forEach((el, k) => el.classList.toggle('selected', k === i)); } });
+      list.append(card);
+    });
+    if (!state.ops.length) list.append(h('p', { class: 'hint', text: 'Empty pipeline: the source tile is served unchanged.' }));
+    $('stage').classList.toggle('eyedrop', state.eyedrop);
+    $('eyedrop-hint').textContent = state.eyedrop ? 'Click the map to add the colour under the pointer to the highlighted colorKey op.' : '';
+  }
+
+  function fmtOp(op) {
+    const parts = Object.entries(op).map(([k, v]) =>
+      `${JSON.stringify(k)}: ${Array.isArray(v) ? `[${v.map((x) => JSON.stringify(x)).join(', ')}]` : JSON.stringify(v)}`);
+    return `{${parts.join(', ')}}`;
+  }
+
+  function exportOps() {
+    const prefixes = state.prefix.split(',').map((p) => p.trim()).filter(Boolean);
+    return state.ops.map((op) => (prefixes.length ? { ...op, prefixes } : { ...op }));
+  }
+
+  function renderExport() {
+    const ops = exportOps();
+    const lines = [
+      '// tile-proxy "ops" entries: paste after your src op (the one with cacheServerName/urls)',
+      ...ops.map((o, i) => `${fmtOp(o)}${i < ops.length - 1 ? ',' : ''}`),
+    ];
+    $('snippet').textContent = lines.join('\n');
+  }
+
+  function copySnippet() {
+    const text = $('snippet').textContent;
+    const done = () => { $('copy-btn').textContent = 'Copied'; setTimeout(() => { $('copy-btn').textContent = 'Copy JSONC'; }, 1200); };
+    const fallback = () => {
+      const ta = h('textarea', {});
+      ta.value = text;
+      document.body.append(ta);
+      ta.select();
+      try { document.execCommand('copy'); done(); } catch (e) { /* ignore */ }
+      ta.remove();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+    else fallback();
+  }
+
+  function downloadCenterPng() {
+    const t = state.customTile ? processed[0] : (processed.find((p) => p.col === 1 && p.row === 1) || processed[0]);
+    if (!t) return;
+    const w = t.out.width, hPx = t.out.height;
+    const c = h('canvas', { width: w, height: hPx });
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(O.toRgba8(t.out).buffer), w, hPx), 0, 0);
+    c.toBlob((blob) => {
+      if (!blob) return;
+      const dl = state.customTile ? `keyed-${state.customTile.name.replace(/\.[^.]+$/, '')}.png` : `tile-z${state.zoom}-${t.x}-${t.y}.png`;
+      const a = h('a', { href: URL.createObjectURL(blob), download: dl });
+      document.body.append(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    }, 'image/png');
+  }
+
+  function loadCustomFile(file) {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const imgEl = new Image();
+    imgEl.onload = () => {
+      const maxDim = 1024;
+      const scale = Math.min(1, maxDim / Math.max(imgEl.naturalWidth || 1, imgEl.naturalHeight || 1));
+      const w = Math.max(1, Math.round(imgEl.naturalWidth * scale));
+      const hPx = Math.max(1, Math.round(imgEl.naturalHeight * scale));
+      const c = h('canvas', { width: w, height: hPx });
+      const ctx = c.getContext('2d');
+      ctx.drawImage(imgEl, 0, 0, w, hPx);
+      const id = ctx.getImageData(0, 0, w, hPx);
+      URL.revokeObjectURL(url);
+      state.customTile = { name: file.name, img: O.fromRgba8(w, hPx, id.data) };
+      $('clear-file-btn').hidden = false;
+      schedule();
+    };
+    imgEl.onerror = () => {
+      URL.revokeObjectURL(url);
+      $('op-error').textContent = `Could not decode image: ${file.name}`;
+    };
+    imgEl.src = url;
+  }
+
+  function importOps() {
+    const raw = $('import-text').value;
+    const msg = $('import-msg');
+    try {
+      const text = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+      let v = JSON.parse(text.trim().startsWith('{') && !/"ops"\s*:/.test(text) ? `[${text}]` : text);
+      if (!Array.isArray(v)) v = Array.isArray(v.ops) ? v.ops : [v];
+      const ops = v.filter((o) => o && typeof o === 'object' && o.op).map((o) => { const c = { ...o }; delete c.prefixes; return c; });
+      ops.forEach((o) => O.parseOp(o));
+      state.ops = ops;
+      state.selected = 0;
+      msg.className = 'hint';
+      msg.textContent = `Imported ${ops.length} op(s).`;
+      changed(true);
+    } catch (e) {
+      msg.className = 'err';
+      msg.textContent = `Import failed: ${e.message}`;
+    }
+  }
+
+  function setupTuner() {
+    const presetSel = h('select', { id: 'preset', 'aria-label': 'Preset' },
+      PRESETS.map((p) => h('option', { value: p.id, text: p.name })), h('option', { value: 'custom', text: 'Custom' }));
+    presetSel.value = state.preset;
+    presetSel.addEventListener('change', () => {
+      const p = PRESETS.find((x) => x.id === presetSel.value);
+      if (!p) return;
+      state.ops = JSON.parse(JSON.stringify(p.ops));
+      state.preset = p.id; state.selected = 0; state.eyedrop = false;
+      renderControls(); schedule();
+    });
+    const addBtn = h('button', { class: 'btn primary', type: 'button', text: '+ Add colorKey pass', onclick: () => {
+      state.ops.push(defaultColorKey());
+      state.selected = state.ops.length - 1;
+      changed(true);
+    } });
+    $('controls').replaceChildren(
+      h('div', { class: 'field' }, h('label', { for: 'preset', text: 'Preset' }), presetSel),
+      h('div', { class: 'field' }, h('span', { class: 'label', text: 'Pipeline (after the src op)' }), h('div', { class: 'op-list', id: 'op-list' })),
+      h('div', { class: 'row' }, addBtn),
+      h('p', { class: 'err', id: 'op-error', role: 'status' }),
+      h('p', { class: 'hint', id: 'eyedrop-hint', role: 'status' }),
+      h('details', {}, h('summary', { class: 'hint', text: 'Import ops JSON / JSONC' }),
+        h('div', { class: 'field' },
+          h('textarea', { id: 'import-text', rows: 5, spellcheck: 'false', 'aria-label': 'Ops JSON', placeholder: '[{"op": "colorKey", "colors": ["#ffffff"], "fuzz": 8}]' }),
+          h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Import', onclick: importOps }), h('span', { id: 'import-msg', class: 'hint' })))),
+    );
+
+    const seg = (name, options, get, set) => h('div', { class: 'seg', role: 'group', 'aria-label': name },
+      options.map(([v, label]) => {
+        const b = h('button', { type: 'button', 'aria-pressed': String(get() === v), text: label });
+        b.addEventListener('click', () => { set(v); b.parentNode.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); });
+        return b;
+      }));
+    const splitR = h('input', { type: 'range', min: 0, max: 100, value: state.split, 'aria-label': 'Before/after split' });
+    splitR.addEventListener('input', () => { state.split = Number(splitR.value); applySplit(); });
+    const fileIn = h('input', { type: 'file', accept: 'image/png,image/webp,image/jpeg', hidden: true, 'aria-label': 'Load local tile image' });
+    fileIn.addEventListener('change', () => { if (fileIn.files && fileIn.files[0]) loadCustomFile(fileIn.files[0]); fileIn.value = ''; });
+    const loadBtn = h('button', { class: 'btn', type: 'button', text: 'Load tile PNG…', onclick: () => fileIn.click() });
+    const clearBtn = h('button', { class: 'btn ghost', id: 'clear-file-btn', type: 'button', text: 'Use synthetic tiles', hidden: true, onclick: () => {
+      state.customTile = null; clearBtn.hidden = true; schedule();
+    } });
+
+    $('preview-toolbar').replaceChildren(
+      seg('Zoom', [[14, 'z14'], [15, 'z15'], [16, 'z16']], () => state.zoom, (v) => { state.customTile = null; clearBtn.hidden = true; state.zoom = v; schedule(); }),
+      seg('Backdrop', [['checker', 'Checker'], ['white', 'White'], ['dark', 'Dark'], ['aerial', 'Aerial']], () => state.backdrop, (v) => { state.backdrop = v; applyBackdrop(); }),
+      fileIn, loadBtn, clearBtn,
+      h('label', { class: 'grow split-ctl hint' }, h('span', { text: 'before' }), splitR, h('span', { text: 'after' })),
+    );
+
+    const prefixIn = h('input', { type: 'text', value: state.prefix, 'aria-label': 'Limit to prefixes', placeholder: 'e.g. ink' });
+    prefixIn.addEventListener('input', () => { state.prefix = prefixIn.value; renderExport(); });
+    $('export').replaceChildren(
+      h('div', { class: 'row' }, h('h3', { text: 'JSONC ops snippet' }), h('span', { class: 'badge php', text: 'ColorKeyOp' }),
+        h('span', { class: 'hint', text: 'prefixes:' }), prefixIn,
+        h('button', { class: 'btn primary', id: 'copy-btn', type: 'button', text: 'Copy JSONC', onclick: copySnippet }),
+        h('button', { class: 'btn', type: 'button', text: 'Download PNG', onclick: downloadCenterPng })),
+      h('pre', { id: 'snippet', tabindex: '0', 'aria-label': 'Exported ops' }),
+      h('div', { class: 'parity-line', id: 'parity-line' }, h('span', { class: 'hint', text: 'Verifying parity against PHP ColorKeyOp golden hashes…' })),
+    );
+
+    const stage = $('stage');
+    const locate = (ev) => {
+      const r = stage.getBoundingClientRect();
+      const cv = $('cv-before');
+      const px = Math.floor(((ev.clientX - r.left) / r.width) * cv.width);
+      const py = Math.floor(((ev.clientY - r.top) / r.height) * cv.height);
+      if (px < 0 || py < 0 || px >= cv.width || py >= cv.height) return null;
+      if (state.customTile) {
+        const t = processed[0];
+        if (!t) return null;
+        return { t, i: py * t.img.width + px, lx: px, ly: py, tag: state.customTile.name };
+      }
+      const t = processed.find((p) => p.col === Math.floor(px / T) && p.row === Math.floor(py / T));
+      if (!t) return null;
+      const i = (py % T) * T + (px % T);
+      return { t, i, lx: px % T, ly: py % T, tag: `z${state.zoom}/${t.x}/${t.y}` };
+    };
+    const desc = (p) => {
+      const a7 = O.alpha(p);
+      return [h('span', { class: 'swatch', 'data-rgb': '' }), ` ${rgbHex(O.red(p), O.green(p), O.blue(p))} · a7 ${a7}${a7 === 127 ? ' (transparent)' : a7 === 0 ? ' (opaque)' : ''}`];
+    };
+    stage.addEventListener('pointermove', (ev) => {
+      const hit = locate(ev);
+      const insp = $('inspector');
+      if (!hit) { insp.replaceChildren(h('span', { class: 'hint', text: 'Hover the map to inspect pixels.' })); return; }
+      const b = hit.t.img.px[hit.i], a = hit.t.out.px[hit.i];
+      const bd = desc(b), ad = desc(a);
+      bd[0].style.background = rgbHex(O.red(b), O.green(b), O.blue(b));
+      ad[0].style.background = rgbHex(O.red(a), O.green(a), O.blue(a));
+      ad[0].style.opacity = String(1 - O.alpha(a) / 127);
+      insp.replaceChildren(
+        h('span', { class: 'hint', text: `${hit.tag} px ${hit.lx},${hit.ly}` }),
+        h('span', {}, 'before ', ...bd), h('span', {}, 'after ', ...ad));
+    });
+    stage.addEventListener('click', (ev) => {
+      if (!state.eyedrop) return;
+      const hit = locate(ev);
+      const op = state.ops[state.selected];
+      if (!hit || !op) return;
+      const p = hit.t.img.px[hit.i];
+      const c = rgbHex(O.red(p), O.green(p), O.blue(p));
+      if (Array.isArray(op.colors) && !op.colors.includes(c)) op.colors.push(c);
+      state.eyedrop = false;
+      changed(true);
+    });
+    applyBackdrop();
+    applySplit();
+    renderControls();
+  }
+
+  function applyBackdrop() {
+    const st = $('stage');
+    st.classList.remove('checker', 'white', 'dark', 'aerial');
+    st.classList.add(state.backdrop);
+  }
+  function applySplit() {
+    $('cv-before').style.clipPath = `inset(0 ${100 - state.split}% 0 0)`;
+    $('cv-after').style.clipPath = `inset(0 0 0 ${state.split}%)`;
+    $('split-line').style.left = `calc(${state.split}% - 1px)`;
+    $('tag-before').style.left = '8px';
+    $('tag-after').style.right = '8px';
+    $('tag-before').style.display = state.split > 8 ? '' : 'none';
+    $('tag-after').style.display = state.split < 92 ? '' : 'none';
+  }
+
+  // Verify the browser pipeline against PHP ColorKeyOp golden hashes, off the first paint.
+  function verifyGolden() {
+    const g = DATA.golden;
+    const line = $('parity-line');
+    if (!g || !g.cases) { line.replaceChildren(h('span', { class: 'hint', text: 'No golden file embedded.' })); return; }
+    const results = [];
+    const tiles = new Map();
+    const tileImg = (t) => {
+      const k = `${t.z}/${t.x}/${t.y}`;
+      if (!tiles.has(k)) tiles.set(k, S.renderTile(t.z, t.x, t.y));
+      return tiles.get(k);
+    };
+    let tileOk = 0;
+    const jobs = [
+      ...g.tiles.map((t) => () => { if (O.sha256Hex(O.toRgba8(tileImg(t))) === t.rgbaSha256) tileOk++; }),
+      ...g.cases.map((c) => () => {
+        const img = O.applyOps(O.cloneImage(tileImg(c.tile)), c.ops);
+        results.push({ name: c.name, ok: O.sha256Hex(O.toRgba8(img)) === c.rgbaSha256 });
+      }),
+    ];
+    const step = () => {
+      const job = jobs.shift();
+      if (job) { job(); setTimeout(step, 0); return; }
+      const ok = results.filter((r) => r.ok).length;
+      const all = ok === results.length && tileOk === g.tiles.length;
+      line.replaceChildren(
+        h('span', { class: `badge ${all ? 'php' : 'bad'}`, text: all ? 'pixel-exact' : 'MISMATCH' }),
+        h('span', { text: `PHP ColorKeyOp parity in this browser: ${tileOk}/${g.tiles.length} tiles and ${ok}/${results.length} cases hash identically (SHA-256 over RGBA8).` }),
+        h('details', {}, h('summary', { class: 'hint', text: 'cases' }),
+          h('ul', { class: 'notes' }, results.map((r) => h('li', { text: `${r.ok ? '✓' : '✗'} ${r.name}` })))),
+      );
+      document.body.dataset.parity = all ? 'ok' : 'fail';
+    };
+    setTimeout(step, 50);
+  }
+
+  setupTuner();
+  requestAnimationFrame(() => {
+    renderPreview();
+    verifyGolden();
+    document.body.dataset.ready = '1';
+  });
+})();
+</script>
+</body>
+</html>
