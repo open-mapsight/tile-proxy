@@ -33,6 +33,9 @@ class HttpResponse
             self::send($buildResponse());
         } catch (UserException $e) {
             header('HTTP/1.0 400 Bad Request', true, 400);
+            // The message can echo request input; never let a browser render it as HTML.
+            header('Content-Type: text/plain; charset=UTF-8');
+            header('X-Content-Type-Options: nosniff');
             echo $e->getMessage();
         } catch (Throwable $e) {
             header('HTTP/1.0 500 Internal Server Error', true, 500);
