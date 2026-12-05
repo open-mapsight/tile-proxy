@@ -45,6 +45,12 @@ class UpstreamUrlPolicy
      */
     public static function assertAllowedPathPrefix(array $styleCfg, string $path): void
     {
+        // A prefix match means nothing once dot segments can climb out of the prefix. File systems
+        // and many servers resolve them, some also after decoding %2e or treating backslashes as "/".
+        if (self::hasDotSegmentOrNul($path)) {
+            throw new UserException('Upstream URL is not allowed');
+        }
+
         foreach (($styleCfg['allowedPathPrefixes'] ?? []) as $prefix) {
             if (is_string($prefix) && str_starts_with($path, $prefix)) {
                 return;
@@ -52,6 +58,22 @@ class UpstreamUrlPolicy
         }
 
         throw new UserException('Upstream URL is not allowed');
+    }
+
+    private static function hasDotSegmentOrNul(string $path): bool
+    {
+        $decoded = rawurldecode($path);
+        if (str_contains($decoded, "\0")) {
+            return true;
+        }
+
+        foreach (preg_split('#[/\\\\]#', $decoded) ?: [] as $segment) {
+            if ($segment === '.' || $segment === '..') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static function resolveUrl(string $url, string $baseUrl): string
