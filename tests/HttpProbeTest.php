@@ -31,6 +31,7 @@ class HttpProbeTest extends TestCase
     ];
 
     private string $tempDir;
+    private string $tile;
     /** @var resource|null */
     private $server = null;
     private int $port;
@@ -62,7 +63,7 @@ class HttpProbeTest extends TestCase
 
         $this->assertSame(200, $response['status']);
         $this->assertSame('image/png', $response['headers']['content-type'] ?? null);
-        $this->assertSame('tile 0/0/0', $response['body']);
+        $this->assertSame($this->tile, $response['body']);
     }
 
     /** @return array{status: int, headers: array<string, string>, body: string} */
@@ -112,8 +113,13 @@ class HttpProbeTest extends TestCase
         mkdir($this->tempDir . '/upstream/0/0', 0777, true);
         mkdir($this->tempDir . '/cache');
         mkdir($base . '/docroot');
-        file_put_contents($this->tempDir . '/upstream/0/0/0.png', 'tile 0/0/0');
-        file_put_contents($this->tempDir . '/escape.png', 'outside the upstream directory');
+        $image = imagecreatetruecolor(1, 1);
+        $this->assertNotFalse($image);
+        ob_start();
+        imagepng($image);
+        $this->tile = (string)ob_get_clean();
+        file_put_contents($this->tempDir . '/upstream/0/0/0.png', $this->tile);
+        file_put_contents($this->tempDir . '/escape.png', $this->tile);
 
         $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $error);
         $this->assertIsResource($server, $error);

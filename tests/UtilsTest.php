@@ -172,9 +172,17 @@ class UtilsTest extends TestCase
     public function testBytesToImageRejectsUndecodableData(): void
     {
         $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('Could not decode image');
+        $this->expectExceptionMessage('Image data could not be decoded');
 
         // A truncated PNG, as a torn cache read or a broken upstream response would produce.
         Utils::bytesToImage("\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
+    }
+
+    public function testBytesToImageRejectsEmptyDataWithoutValueError(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Image data could not be decoded');
+
+        Utils::bytesToImage('');
     }
 }

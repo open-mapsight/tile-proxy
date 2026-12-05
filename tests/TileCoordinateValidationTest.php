@@ -13,6 +13,7 @@ use RecursiveIteratorIterator;
 class TileCoordinateValidationTest extends TestCase
 {
     private string $tempDir;
+    private string $tile;
     private array $savedGet;
 
     #[DataProvider('invalidCoordinates')]
@@ -62,17 +63,17 @@ class TileCoordinateValidationTest extends TestCase
     public function testValidCoordinatesAreServed(): void
     {
         $_GET = ['z' => '1', 'x' => '0', 'y' => '1'];
-        $this->assertSame('tile 1/0/1', Base::handleTileRequest($this->config())->body);
+        $this->assertSame($this->tile, Base::handleTileRequest($this->config())->body);
 
         $_GET = ['z' => 1, 'x' => 0, 'y' => 1];
-        $this->assertSame('tile 1/0/1', Base::handleTileRequest($this->config())->body);
+        $this->assertSame($this->tile, Base::handleTileRequest($this->config())->body);
     }
 
     public function testLeadingZerosResolveToTheCanonicalTile(): void
     {
         $_GET = ['z' => '01', 'x' => '00', 'y' => '001'];
 
-        $this->assertSame('tile 1/0/1', Base::handleTileRequest($this->config())->body);
+        $this->assertSame($this->tile, Base::handleTileRequest($this->config())->body);
         $this->assertFileExists($this->tempDir . '/cache/1/0/1-source-0');
     }
 
@@ -112,9 +113,14 @@ class TileCoordinateValidationTest extends TestCase
         $this->tempDir = sys_get_temp_dir() . '/tile_proxy_coords_' . bin2hex(random_bytes(8));
         mkdir($this->tempDir . '/upstream/1/0', 0777, true);
         mkdir($this->tempDir . '/cache');
-        file_put_contents($this->tempDir . '/upstream/1/0/1.png', 'tile 1/0/1');
+        $image = imagecreatetruecolor(1, 1);
+        $this->assertNotFalse($image);
+        ob_start();
+        imagepng($image);
+        $this->tile = (string)ob_get_clean();
+        file_put_contents($this->tempDir . '/upstream/1/0/1.png', $this->tile);
         // Traversal probes resolve here; a vulnerable proxy would serve and cache it outside the cache root.
-        file_put_contents($this->tempDir . '/escape.png', 'outside the upstream directory');
+        file_put_contents($this->tempDir . '/escape.png', $this->tile);
         $this->savedGet = $_GET;
     }
 

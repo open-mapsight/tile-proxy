@@ -205,7 +205,7 @@ class CacheLockTest extends TestCase
         $start = hrtime(true);
         $response = Base::handleTileRequest($this->config(0.5));
 
-        $this->assertSame('tile', $response->body);
+        $this->assertSame($this->tile, $response->body);
         $this->assertLessThan(0.25, (hrtime(true) - $start) / 1e9);
     }
 
@@ -258,7 +258,7 @@ class CacheLockTest extends TestCase
     {
         Base::handleTileRequest($this->config(0));
         touch($this->tempDir . '/cache/0/0/0-source-0', time() - 7200);
-        file_put_contents($this->tempDir . '/tile', 'refreshed');
+        file_put_contents($this->tempDir . '/tile', $this->tile . ' ');
         $worker = $this->worker('hold-shared', $this->metadataPath(), 0, 1000000);
         $this->assertSame("LOCKED\n", fgets($worker['pipes'][1]));
 
@@ -269,7 +269,7 @@ class CacheLockTest extends TestCase
         } catch (RuntimeException $error) {
             $this->assertStringContainsString('Can not lock', $error->getMessage());
         }
-        $this->assertSame('tile', file_get_contents($this->tempDir . '/cache/0/0/0-source-0'));
+        $this->assertSame($this->tile, file_get_contents($this->tempDir . '/cache/0/0/0-source-0'));
     }
 
     public function testWarmHitWaitsForAnInFlightExclusiveRequest(): void

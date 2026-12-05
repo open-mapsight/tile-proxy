@@ -98,6 +98,7 @@ class Base
                 && !CachePruner::hasTiles($metadataPath)
             ) {
                 static::removeLockFile($cfg, $metadataPath);
+                $metaSaved = true;
                 return $response;
             }
 
