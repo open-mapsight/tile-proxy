@@ -20,12 +20,16 @@ final class FileLock
     {
     }
 
-    public static function acquire(string $path, float $timeout, bool $create = true): ?self
+    /**
+     * @param bool $shared Take a shared lock: other shared holders are allowed, exclusive ones are not.
+     */
+    public static function acquire(string $path, float $timeout, bool $create = true, bool $shared = false): ?self
     {
         if (!is_finite($timeout) || $timeout < 0) {
             throw new InvalidArgumentException('Lock timeout must be finite and non-negative');
         }
 
+        $operation = ($shared ? LOCK_SH : LOCK_EX) | LOCK_NB;
         $delay = self::INITIAL_RETRY_DELAY;
         $deadline = hrtime(true) / 1e9 + $timeout;
         do {
@@ -53,7 +57,7 @@ final class FileLock
                     throw new RuntimeException('Could not open lock file "' . $path . '"');
                 }
             } else {
-                if (flock($handle, LOCK_EX | LOCK_NB) && self::isCurrentFile($handle, $path)) {
+                if (flock($handle, $operation) && self::isCurrentFile($handle, $path)) {
                     return new self($handle);
                 }
 

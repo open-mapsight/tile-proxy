@@ -45,7 +45,20 @@ class Base
         $cachePath = static::getCachePath($cfg, $reqArgs);
 
         $metadataPath = $cachePath . '-.metadata';
-        $lock = FileLock::acquire($metadataPath, (float)($cfg['cacheLockTimeout'] ?? 2.85));
+        $timeout = (float)($cfg['cacheLockTimeout'] ?? 2.85);
+
+        if (($cfg['cacheSharedReads'] ?? true) !== false) {
+            $start = hrtime(true);
+            $response = static::handleCachedTileRequest($cfg, $processorClass, $reqArgs, $cachePath, $metadataPath, $timeout);
+            if ($response !== null) {
+                return $response;
+            }
+
+            // Fetching, writing and 404s take the exclusive lock, within what is left of the lock budget.
+            $timeout = max(0.0, $timeout - (hrtime(true) - $start) / 1e9);
+        }
+
+        $lock = FileLock::acquire($metadataPath, $timeout);
         if ($lock === null) {
             if (isset($cfg['yoloOnLockTimeout']) && $cfg['yoloOnLockTimeout'] === true) {
                 @error_log('Yoloed lock for "' . $metadataPath . '"' . "\n");
@@ -90,6 +103,66 @@ class Base
                 }
             }
             $lock?->release();
+        }
+    }
+
+    /**
+     * Serve a cache hit under a shared lock, so concurrent requests for a hot tile do not queue behind
+     * one another. Returns null when the request has to fetch, write or answer 404; the caller then
+     * repeats it under the exclusive lock, which keeps one upstream fetch per tile.
+     *
+     * @param array<string, string|null> $reqArgs
+     * @throws Throwable
+     */
+    protected static function handleCachedTileRequest(
+        array  $cfg,
+        string $processorClass,
+        array  $reqArgs,
+        string $cachePath,
+        string $metadataPath,
+        float  $timeout
+    ): ?HttpResponse
+    {
+        // Without a metadata file nothing is cached yet: leave creating it to the exclusive path.
+        $lock = FileLock::acquire($metadataPath, $timeout, false, true);
+        if ($lock === null) {
+            return null;
+        }
+
+        try {
+            $meta = new Metadata($metadataPath, true);
+
+            /** @var Result $res */
+            $res = call_user_func(
+                [$processorClass, 'run'],
+                $cfg['ops'],
+                $reqArgs,
+                $cachePath,
+                new MetadataScope($meta, ''),
+                $cfg['upstreamHttp'] ?? []
+            );
+
+            if ($res->failure !== null) {
+                return null;
+            }
+
+            $res->checkpointCache();
+            if (Metadata::isWriteRequired($meta)) {
+                return null;
+            }
+
+            $response = static::buildTileResponse($res);
+            if ($response->isNotFound()) {
+                return null;
+            }
+
+            if (!touch($metadataPath)) {
+                throw new RuntimeException('Could not update cache access time "' . $metadataPath . '"');
+            }
+
+            return $response;
+        } finally {
+            $lock->release();
         }
     }
 

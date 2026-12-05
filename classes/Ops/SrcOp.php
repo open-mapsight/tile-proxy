@@ -52,6 +52,12 @@ class SrcOp implements OpHandler
         })();
 
         if ($invalidateCache) {
+            if ($res->getMetadata()->isReadOnly()) {
+                // A request under the shared lock must not fetch; Base repeats it under the exclusive lock.
+                $res->getMetadata()->requireWrite();
+                return $res;
+            }
+
             $url = $this->getSrcUrl($cfg, $res);
             $mimeType = $cfg['mimeType'] ?? null;
             $fetchResult = UpstreamFetcher::fetch(

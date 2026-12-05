@@ -209,6 +209,22 @@ class CacheLockTest extends TestCase
         $this->assertLessThan(0.25, (hrtime(true) - $start) / 1e9);
     }
 
+    public function testSharedReadsCanBeDisabled(): void
+    {
+        Base::handleTileRequest($this->config(0));
+        $worker = $this->worker('hold-shared', $this->metadataPath(), 0, 1000000);
+        $this->assertSame("LOCKED\n", fgets($worker['pipes'][1]));
+
+        $cfg = $this->config(0.05);
+        $cfg['cacheSharedReads'] = false;
+        try {
+            Base::handleTileRequest($cfg);
+            $this->fail('With cacheSharedReads disabled, every request needs the exclusive lock');
+        } catch (RuntimeException $error) {
+            $this->assertStringContainsString('Can not lock', $error->getMessage());
+        }
+    }
+
     public function testLockWaiterWakesPromptlyAfterTheHolderReleases(): void
     {
         $worker = $this->worker('relay', $this->metadataPath(), 5, 70000);

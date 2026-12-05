@@ -70,7 +70,10 @@ class Result
     // call `getData` *after* `checkpointCache`
     public function checkpointCache(): void
     {
-        if ($this->data !== null) {
+        if ($this->data !== null && $this->meta->isReadOnly()) {
+            // Base repeats requests under the shared lock that produce new data under the exclusive lock.
+            $this->meta->requireWrite();
+        } elseif ($this->data !== null) {
             $path = $this->cachePath . '-' . $this->cacheName . '-' . $this->cacheStep;
 
             Utils::writeToFile($path, $this->data);
