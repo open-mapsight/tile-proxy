@@ -142,11 +142,29 @@ class Base
         })();
 
         return [
-            'x' => (string)$_GET['x'],
-            'y' => (string)$_GET['y'],
-            'z' => (string)$_GET['z'],
+            'x' => static::getTileCoordinate('x'),
+            'y' => static::getTileCoordinate('y'),
+            'z' => static::getTileCoordinate('z'),
             'prefix' => $prefix !== null ? (string)$prefix : null,
         ];
+    }
+
+    /**
+     * Coordinates become cache path segments and upstream URL parts, so only plain decimal integers
+     * are accepted. They are returned in canonical form so "007" and "7" share one cache entry.
+     */
+    protected static function getTileCoordinate(string $name): string
+    {
+        $value = $_GET[$name] ?? null;
+        if (is_int($value) && $value >= 0) {
+            return (string)$value;
+        }
+
+        if (!is_string($value) || preg_match('/^[0-9]{1,10}$/D', $value) !== 1) {
+            throw new UserException('Invalid tile coordinate "' . $name . '"');
+        }
+
+        return (string)(int)$value;
     }
 
     protected static function getCachePath(array $cfg, array $reqArgs): string
