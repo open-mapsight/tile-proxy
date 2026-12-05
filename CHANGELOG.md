@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `cacheSharedReads` (default `true`): fresh raster cache hits are served under a shared lock, so concurrent requests for a hot tile no longer queue behind each other. Misses, refreshes, cooldowns and 404s still use the exclusive lock.
+
+### Changed
+
+- Contended cache locks are retried with exponential backoff from 0.5 ms to 10 ms instead of every 50 ms.
+- 400 responses are sent as `text/plain; charset=UTF-8` with `X-Content-Type-Options: nosniff`, since their message can echo request input.
+
+### Fixed
+
+- Write raster tiles, map asset cache files and metadata atomically (temporary file plus `rename()`), so concurrent readers never see truncated tiles or half-written JSON.
+- Reject raster `x`, `y` and `z` values that are not decimal integers with 400. Dot segments, backslashes and NUL bytes could create files outside the cache root and read `file://` upstream files outside the configured directory.
+- Reject dot segments and NUL bytes in map asset upstream paths, which let crafted glyph and sprite URLs leave `allowedPathPrefixes`.
+- Remove the empty lock file and directories left behind by a 404 for a missing upstream tile.
+- `colorFilter`: avoid a division by zero for grey pixels in `rgbToHsl()`, and process every pixel of non-square images in `manipulatePixelsHsl()`.
+- Throw a `RuntimeException` instead of a `ValueError` when `Utils::bytesToImage()` receives an empty body.
+
 ## [2.8.0] - 2026-11-20
 
 ### Added
