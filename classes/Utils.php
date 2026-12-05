@@ -99,7 +99,7 @@ class Utils
 
     public static function bytesToImage(string $data)
     {
-        $img = @imageCreateFromString($data);
+        $img = $data === '' ? false : @imageCreateFromString($data);
         if ($img === false) {
             throw new RuntimeException('Image data could not be decoded');
         }
