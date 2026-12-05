@@ -9,6 +9,12 @@ use RuntimeException;
 /** @internal */
 final class FileLock
 {
+    /** First retry delay in seconds; it doubles up to MAX_RETRY_DELAY. */
+    private const INITIAL_RETRY_DELAY = 0.0005;
+
+    /** Longest retry delay in seconds, which bounds how long a waiter oversleeps a release. */
+    private const MAX_RETRY_DELAY = 0.01;
+
     /** @param resource|null $handle */
     private function __construct(private mixed $handle)
     {
@@ -20,6 +26,7 @@ final class FileLock
             throw new InvalidArgumentException('Lock timeout must be finite and non-negative');
         }
 
+        $delay = self::INITIAL_RETRY_DELAY;
         $deadline = hrtime(true) / 1e9 + $timeout;
         do {
             if ($create) {
@@ -58,7 +65,10 @@ final class FileLock
                 return null;
             }
 
-            usleep((int)min(50000, ceil($remaining * 1e6)));
+            // Back off exponentially: short holds (warm hits) are picked up within a millisecond or two,
+            // while long holds (upstream fetches) are polled at most every 10 ms.
+            usleep((int)ceil(min($delay, $remaining) * 1e6));
+            $delay = min($delay * 2, self::MAX_RETRY_DELAY);
         } while (true);
     }
 
