@@ -15,7 +15,9 @@ class Metadata
     public static function save(self $self): void
     {
         if ($self->data !== null && $self->isDirty) {
-            file_put_contents($self->filepath, json_encode($self->data));
+            // The metadata file doubles as the tile's lock file. Replacing it gives it a new inode,
+            // which FileLock::acquire() detects, so callers must save last in their critical section.
+            Utils::writeToFile($self->filepath, json_encode($self->data, JSON_THROW_ON_ERROR));
             $self->isDirty = false;
         }
     }
