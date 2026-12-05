@@ -87,13 +87,27 @@ class Base
             }
 
             $res->checkpointCache();
+            $response = static::buildTileResponse($res);
+
+            // A 404 that recorded nothing (no cooldown marker, no cache files) leaves nothing to keep:
+            // remove its lock file instead of leaving one behind for every missing tile requested.
+            if (
+                $lock !== null
+                && $response->isNotFound()
+                && Metadata::isEmpty($meta)
+                && !CachePruner::hasTiles($metadataPath)
+            ) {
+                static::removeLockFile($cfg, $metadataPath);
+                return $response;
+            }
+
             Metadata::save($meta);
             $metaSaved = true;
             if (!touch($metadataPath)) {
                 throw new RuntimeException('Could not update cache access time "' . $metadataPath . '"');
             }
 
-            return static::buildTileResponse($res);
+            return $response;
         } finally {
             if ($meta !== null && !$metaSaved) {
                 // Keep failure cooldowns recorded before the request failed.
@@ -103,6 +117,24 @@ class Base
                 }
             }
             $lock?->release();
+        }
+    }
+
+    /**
+     * Remove a tile's lock file while holding its lock, then the directories this leaves empty below
+     * the cache root. Waiters notice the unlinked inode in FileLock::acquire() and start over, and
+     * directories are recreated on demand, as after CachePruner::prune().
+     */
+    protected static function removeLockFile(array $cfg, string $metadataPath): void
+    {
+        if (!@unlink($metadataPath)) {
+            return;
+        }
+
+        $root = rtrim((string)$cfg['cacheServerPath'], '/');
+        $dir = dirname($metadataPath);
+        while (str_starts_with($dir, $root . '/') && @rmdir($dir)) {
+            $dir = dirname($dir);
         }
     }
 

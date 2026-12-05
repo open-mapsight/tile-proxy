@@ -52,6 +52,16 @@ class Metadata
         return $self->writeRequired || ($self->readOnly && $self->isDirty);
     }
 
+    /** @internal Whether nothing is recorded, loading the file first if needed. */
+    public static function isEmpty(self $self): bool
+    {
+        if ($self->data === null) {
+            self::forceLoadData($self);
+        }
+
+        return $self->data === [];
+    }
+
     public function __get($key)
     {
         if ($this->data === null) {
