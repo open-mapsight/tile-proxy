@@ -89,42 +89,39 @@ class MapboxStyleProxy
             );
         }
 
-        if (preg_match('#^sprites/([^/]+)/([A-Za-z0-9_-]+)\.(json|png)$#', $routePath, $matches) === 1) {
+        if (preg_match('#^sprites/([^/]+)/([A-Za-z0-9_-]+)(@[2-4]x)?\.(json|png)$#D', $routePath, $matches) === 1) {
             $styleName = rawurldecode($matches[1]);
             $spriteBaseUrl = self::base64UrlDecode($matches[2]);
-            $extension = $matches[3];
+            $scaleSuffix = $matches[3];
+            $extension = $matches[4];
             $styleCfg = self::getStyleCfg($cfg, $styleName);
 
             return new HttpResponse(
-                self::fetchWithCache($cfg, $styleName, $styleCfg, 'sprite', $spriteBaseUrl . '.' . $extension),
+                self::fetchWithCache($cfg, $styleName, $styleCfg, 'sprite', $spriteBaseUrl . $scaleSuffix . '.' . $extension),
                 $extension === 'png' ? 'image/png' : 'application/json',
                 self::getCacheTtl($styleCfg, 'sprite'),
                 null
             );
         }
 
-        if (preg_match('#^glyphs/([^/]+)/([A-Za-z0-9_-]+)/(.+)/([^/]+\.pbf)$#', $routePath, $matches) === 1) {
+        if (preg_match('#^glyphs/([^/]+)/([A-Za-z0-9_-]+)/(.+)/([^/]+\.pbf)$#D', $routePath, $matches) === 1) {
             $styleName = rawurldecode($matches[1]);
             $glyphTemplate = self::base64UrlDecode($matches[2]);
             $fontstack = rawurldecode($matches[3]);
             $range = rawurldecode(substr($matches[4], 0, -4));
             $styleCfg = self::getStyleCfg($cfg, $styleName);
-            $glyphUrl = str_replace(
-                ['{fontstack}', '{range}'],
-                [rawurlencode($fontstack), rawurlencode($range)],
-                $glyphTemplate
-            );
+            $candidateUrls = [];
 
-            if (str_starts_with($glyphTemplate, 'file://')) {
-                $glyphUrl = str_replace(
-                    ['{fontstack}', '{range}'],
-                    [$fontstack, $range],
-                    $glyphTemplate
-                );
+            foreach (self::resolveGlyphFontstackCandidates($styleCfg, $fontstack) as $candidateFontstack) {
+                $glyphUrl = str_starts_with($glyphTemplate, 'file://')
+                    ? str_replace(['{fontstack}', '{range}'], [$candidateFontstack, $range], $glyphTemplate)
+                    : str_replace(['{fontstack}', '{range}'], [rawurlencode($candidateFontstack), rawurlencode($range)], $glyphTemplate);
+                UpstreamUrlPolicy::assertAllowedUpstreamUrl($styleCfg, $glyphUrl);
+                $candidateUrls[] = $glyphUrl;
             }
 
             return new HttpResponse(
-                self::fetchWithCache($cfg, $styleName, $styleCfg, 'glyph', $glyphUrl),
+                self::fetchFirstWithCache($cfg, $styleName, $styleCfg, 'glyph', $candidateUrls),
                 'application/x-protobuf',
                 self::getCacheTtl($styleCfg, 'glyph'),
                 null
@@ -314,6 +311,17 @@ class MapboxStyleProxy
                 $cfg,
                 'sprites/' . rawurlencode($styleName) . '/' . self::base64UrlEncode($spriteUrl)
             );
+        } elseif (!empty($style['sprite']) && is_array($style['sprite'])) {
+            foreach ($style['sprite'] as $index => $entry) {
+                if (is_array($entry) && !empty($entry['url']) && is_string($entry['url'])) {
+                    $spriteUrl = UpstreamUrlPolicy::resolveUrl($entry['url'], $styleUrl);
+                    UpstreamUrlPolicy::assertAllowedUpstreamUrl($styleCfg, $spriteUrl);
+                    $style['sprite'][$index]['url'] = self::publicUrl(
+                        $cfg,
+                        'sprites/' . rawurlencode($styleName) . '/' . self::base64UrlEncode($spriteUrl)
+                    );
+                }
+            }
         }
 
         if (!empty($style['glyphs']) && is_string($style['glyphs'])) {
@@ -429,6 +437,178 @@ class MapboxStyleProxy
         }
 
         return $styleCfg['upstreamStyleUrl'];
+    }
+
+    /**
+     * Resolves candidate upstream PBF fontstacks for a requested glyph fontstack.
+     *
+     * Styles that rename fonts via `mapFonts` (for example for browser CSS webfonts)
+     * still point MapLibre clients at the upstream PBF glyph endpoint. Reverse-mapping
+     * transformed font names lets PBF clients fetch the original upstream glyph packs
+     * without affecting OpenLayers CSS webfonts.
+     *
+     * @param array<string, mixed> $styleCfg
+     * @return non-empty-list<string>
+     */
+    private static function resolveGlyphFontstackCandidates(array $styleCfg, string $fontstack): array
+    {
+        $reverseMap = self::buildGlyphFontMap($styleCfg);
+        if ($reverseMap === []) {
+            return [$fontstack];
+        }
+
+        $parts = array_map('trim', explode(',', $fontstack));
+        $hasMappedPart = false;
+        $partCandidates = [];
+
+        foreach ($parts as $part) {
+            if (isset($reverseMap[$part])) {
+                $hasMappedPart = true;
+                $partCandidates[] = $reverseMap[$part];
+            } else {
+                $partCandidates[] = [$part];
+            }
+        }
+
+        if (!$hasMappedPart) {
+            return [$fontstack];
+        }
+
+        $combinations = [[]];
+        $maxCandidates = 8;
+
+        foreach ($partCandidates as $options) {
+            $next = [];
+            foreach ($combinations as $prefix) {
+                foreach ($options as $option) {
+                    $next[] = [...$prefix, $option];
+                    if (count($next) >= $maxCandidates) {
+                        break 2;
+                    }
+                }
+            }
+            $combinations = $next;
+        }
+
+        $candidates = [];
+        foreach ($combinations as $combo) {
+            $joined = implode(',', array_values(array_unique($combo)));
+            if ($joined !== '' && !in_array($joined, $candidates, true)) {
+                $candidates[] = $joined;
+            }
+        }
+
+        if (!in_array($fontstack, $candidates, true)) {
+            $candidates[] = $fontstack;
+        }
+
+        return $candidates;
+    }
+
+    /**
+     * @param array<string, mixed> $styleCfg
+     * @return array<string, non-empty-list<string>>
+     */
+    private static function buildGlyphFontMap(array $styleCfg): array
+    {
+        $map = [];
+
+        if (isset($styleCfg['glyphFontMap'])) {
+            if (!is_array($styleCfg['glyphFontMap'])) {
+                throw new RuntimeException('Invalid glyphFontMap: expected an object mapping requested font names to upstream font names');
+            }
+
+            foreach ($styleCfg['glyphFontMap'] as $requested => $targets) {
+                if (!is_string($requested) || $requested === '') {
+                    throw new RuntimeException('Invalid glyphFontMap: font keys must be non-empty strings');
+                }
+
+                $targetList = is_string($targets) ? [$targets] : $targets;
+                if (!is_array($targetList) || $targetList === []) {
+                    throw new RuntimeException('Invalid glyphFontMap: targets must be a non-empty string or list of strings');
+                }
+
+                foreach ($targetList as $target) {
+                    if (!is_string($target) || $target === '') {
+                        throw new RuntimeException('Invalid glyphFontMap: targets must be non-empty strings');
+                    }
+                    if (!isset($map[$requested]) || !in_array($target, $map[$requested], true)) {
+                        $map[$requested][] = $target;
+                    }
+                }
+            }
+        }
+
+        foreach (($styleCfg['transforms'] ?? []) as $transform) {
+            if (!is_array($transform) || ($transform['op'] ?? null) !== 'mapFonts' || !is_array($transform['fonts'] ?? null)) {
+                continue;
+            }
+
+            foreach ($transform['fonts'] as $from => $to) {
+                if (!is_string($from) || $from === '' || !is_string($to) || $to === '' || $from === $to) {
+                    continue;
+                }
+                if (!isset($map[$to]) || !in_array($from, $map[$to], true)) {
+                    $map[$to][] = $from;
+                }
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * @param non-empty-list<string> $upstreamUrls
+     */
+    private static function fetchFirstWithCache(
+        array $cfg,
+        string $styleName,
+        array $styleCfg,
+        string $resourceType,
+        array $upstreamUrls
+    ): string {
+        if (count($upstreamUrls) === 1) {
+            return self::fetchWithCache($cfg, $styleName, $styleCfg, $resourceType, $upstreamUrls[0]);
+        }
+
+        $cacheTtl = self::getCacheTtl($styleCfg, $resourceType);
+        $alternateContentTypes = self::alternateContentTypesFor($cfg, $styleCfg, $resourceType);
+        $prepared = [];
+
+        foreach ($upstreamUrls as $upstreamUrl) {
+            UpstreamUrlPolicy::assertAllowedUpstreamUrl($styleCfg, $upstreamUrl);
+            $cachePath = self::getCachePath($cfg, $styleName, $resourceType, $upstreamUrl);
+            $cached = DiskCache::readFresh($cachePath, $cacheTtl);
+            if ($cached !== null) {
+                return $cached;
+            }
+            $prepared[] = [$upstreamUrl, $cachePath];
+        }
+
+        foreach ($prepared as [$upstreamUrl, $cachePath]) {
+            $expectedContentType = self::expectedContentTypeFor($resourceType, $upstreamUrl);
+            $fetchResult = UpstreamFetcher::fetch(
+                $upstreamUrl,
+                $cfg['upstreamHttp'] ?? [],
+                $expectedContentType,
+                $expectedContentType,
+                $alternateContentTypes
+            );
+            if ($fetchResult->isSuccess()) {
+                DiskCache::write($cachePath, $fetchResult->body);
+
+                return $fetchResult->body;
+            }
+        }
+
+        foreach ($prepared as [, $cachePath]) {
+            $stale = DiskCache::read($cachePath);
+            if ($stale !== null) {
+                return $stale;
+            }
+        }
+
+        throw new UserException('Could not fetch upstream map asset');
     }
 
     private static function fetchWithCache(

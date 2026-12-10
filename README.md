@@ -482,8 +482,8 @@ Generated asset routes use the same base path:
 ```text
 /map-assets/tilejson/{styleName}/{sourceName}.json
 /map-assets/tiles/{styleName}/{sourceName}/{tileIndex}/{z}/{x}/{y}.pbf
-/map-assets/sprites/{styleName}/{encodedSpriteUrl}.json
-/map-assets/sprites/{styleName}/{encodedSpriteUrl}.png
+/map-assets/sprites/{styleName}/{encodedSpriteUrl}[@2x|@3x|@4x].json
+/map-assets/sprites/{styleName}/{encodedSpriteUrl}[@2x|@3x|@4x].png
 /map-assets/glyphs/{styleName}/{encodedGlyphTemplate}/{fontstack}/{range}.pbf
 ```
 
@@ -542,6 +542,13 @@ Use the host's existing fonts by mapping exact style font names:
 `mapFonts` replaces matching names inside `text-font` values, including expression literals and
 formatted text overrides. Unmapped names and other layout/paint properties are retained. For
 system fonts, use `setLayerProperties` with `layout: {"text-font": ["sans-serif"]}`.
+
+PBF glyph clients (such as MapLibre GL JS and MapLibre Native) request the transformed font names
+from the proxied `/glyphs/` route. `MapboxStyleProxy` automatically reverse-maps `mapFonts`
+targets back to their upstream font names when fetching PBF glyphs so native/GL clients continue to
+render labels while browser clients use the mapped CSS webfonts. When several upstream fonts map to
+the same target, you can optionally pin the preferred upstream PBF font via `glyphFontMap`
+(for example `"glyphFontMap": {"Ubuntu Regular": "Roboto Regular"}`).
 
 Match the host's CSS weights exactly. If the host declares a face under another weight, `faces`
 can instead map requested to upstream variants, e.g. `{"600": "500", "600-italic": "500-italic"}`.

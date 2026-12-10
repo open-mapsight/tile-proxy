@@ -303,6 +303,124 @@ class MapboxStyleProxyTest extends TestCase
         $this->assertSame('glyph bytes', $glyphResponse->body);
     }
 
+    public function testHighDpiSpritesAreProxiedAndInvalidScaleSuffixesAreRejected(): void
+    {
+        file_put_contents($this->assetDir . '/sprites/city_sprite@2x.json', '{"sprite2x":true}');
+        file_put_contents($this->assetDir . '/sprites/city_sprite@2x.png', 'png 2x bytes');
+        file_put_contents($this->assetDir . '/sprites/city_sprite@3x.png', 'png 3x bytes');
+
+        $style = json_decode(
+            MapboxStyleProxy::handleRequest($this->cfg, '/map-assets/styles/city-default.json')->body,
+            true
+        );
+
+        $json2x = MapboxStyleProxy::handleRequest($this->cfg, $style['sprite'] . '@2x.json');
+        $this->assertSame('application/json', $json2x->mimeType);
+        $this->assertSame('{"sprite2x":true}', $json2x->body);
+
+        $png2x = MapboxStyleProxy::handleRequest($this->cfg, $style['sprite'] . '@2x.png');
+        $this->assertSame('image/png', $png2x->mimeType);
+        $this->assertSame('png 2x bytes', $png2x->body);
+
+        $png3x = MapboxStyleProxy::handleRequest($this->cfg, $style['sprite'] . '@3x.png');
+        $this->assertSame('image/png', $png3x->mimeType);
+        $this->assertSame('png 3x bytes', $png3x->body);
+
+        $this->expectException(UserException::class);
+        $this->expectExceptionMessage('Unsupported map asset route');
+        MapboxStyleProxy::handleRequest($this->cfg, $style['sprite'] . '@5x.png');
+    }
+
+    public function testMultiSpriteArrayUrlsAreRewrittenAndProxied(): void
+    {
+        file_put_contents($this->assetDir . '/sprites/secondary@2x.json', '{"secondary":true}');
+        $path = $this->assetDir . '/styles/city.json';
+        $upstream = json_decode(file_get_contents($path), true);
+        $upstream['sprite'] = [
+            ['id' => 'default', 'url' => '../sprites/city_sprite'],
+            ['id' => 'secondary', 'url' => '../sprites/secondary'],
+        ];
+        file_put_contents($path, json_encode($upstream, JSON_THROW_ON_ERROR));
+
+        $style = json_decode(
+            MapboxStyleProxy::handleRequest($this->cfg, '/map-assets/styles/city-default.json')->body,
+            true
+        );
+
+        $this->assertCount(2, $style['sprite']);
+        $this->assertStringStartsWith('/map-assets/sprites/city-default/', $style['sprite'][0]['url']);
+        $this->assertStringStartsWith('/map-assets/sprites/city-default/', $style['sprite'][1]['url']);
+
+        $secondary2x = MapboxStyleProxy::handleRequest($this->cfg, $style['sprite'][1]['url'] . '@2x.json');
+        $this->assertSame('{"secondary":true}', $secondary2x->body);
+    }
+
+    public function testGlyphsReverseMapFontsTransformsForPbfClients(): void
+    {
+        mkdir($this->assetDir . '/fonts/Roboto Regular', 0777, true);
+        file_put_contents($this->assetDir . '/fonts/Roboto Regular/0-255.pbf', 'roboto glyph bytes');
+
+        // Both Missing Font and Roboto Regular map to Ubuntu Regular; Missing Font does not exist upstream.
+        $this->cfg['styles']['city-default']['transforms'][] = [
+            'op' => 'mapFonts',
+            'fonts' => [
+                'Missing Font Regular' => 'Ubuntu Regular',
+                'Roboto Regular' => 'Ubuntu Regular',
+            ],
+        ];
+
+        $style = json_decode(
+            MapboxStyleProxy::handleRequest($this->cfg, '/map-assets/styles/city-default.json')->body,
+            true
+        );
+        $glyphPath = str_replace(
+            ['{fontstack}', '{range}'],
+            ['Ubuntu%20Regular', '0-255'],
+            $style['glyphs']
+        );
+
+        $response = MapboxStyleProxy::handleRequest($this->cfg, $glyphPath);
+        $this->assertSame('application/x-protobuf', $response->mimeType);
+        $this->assertSame('roboto glyph bytes', $response->body);
+
+        // Removing the upstream file verifies the resolved candidate is served directly from fresh cache.
+        unlink($this->assetDir . '/fonts/Roboto Regular/0-255.pbf');
+        $cachedResponse = MapboxStyleProxy::handleRequest($this->cfg, $glyphPath);
+        $this->assertSame('roboto glyph bytes', $cachedResponse->body);
+    }
+
+    public function testExplicitGlyphFontMapTakesPrecedenceOverMapFontsReverseLookup(): void
+    {
+        mkdir($this->assetDir . '/fonts/Noto Sans Regular', 0777, true);
+        mkdir($this->assetDir . '/fonts/Roboto Regular', 0777, true);
+        file_put_contents($this->assetDir . '/fonts/Noto Sans Regular/0-255.pbf', 'noto glyph bytes');
+        file_put_contents($this->assetDir . '/fonts/Roboto Regular/0-255.pbf', 'roboto glyph bytes');
+
+        $this->cfg['styles']['city-default']['transforms'][] = [
+            'op' => 'mapFonts',
+            'fonts' => [
+                'Noto Sans Regular' => 'Ubuntu Regular',
+                'Roboto Regular' => 'Ubuntu Regular',
+            ],
+        ];
+        $this->cfg['styles']['city-default']['glyphFontMap'] = [
+            'Ubuntu Regular' => 'Roboto Regular',
+        ];
+
+        $style = json_decode(
+            MapboxStyleProxy::handleRequest($this->cfg, '/map-assets/styles/city-default.json')->body,
+            true
+        );
+        $glyphPath = str_replace(
+            ['{fontstack}', '{range}'],
+            ['Ubuntu%20Regular', '0-255'],
+            $style['glyphs']
+        );
+
+        $response = MapboxStyleProxy::handleRequest($this->cfg, $glyphPath);
+        $this->assertSame('roboto glyph bytes', $response->body);
+    }
+
     public function testGlyphFontstackCannotLeaveTheAllowedPath(): void
     {
         mkdir($this->tempDir . '/secret');
