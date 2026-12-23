@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `upstreamCircuitBreaker` for raster sources and Mapbox styles: after repeated temporary failures, all PHP workers stop asking that upstream for a while, serve expired copies, and let a single request probe for recovery. Off by default.
+- `upstreamFailureCache` for Mapbox styles: retry cooldowns for each asset, a shorter browser TTL for stale responses, 503 with `Retry-After` for missing assets, and validation of refreshed documents before they replace the cached copy. Off by default.
+- `cacheServer404Ttl` and `cacheBrowser404Ttl` for raster sources and Mapbox styles: separate server and browser caching of upstream tile 404s. Off by default.
+- `HttpResponse::$statusCode` and `HttpResponse::$retryAfter`, set by responses that use these options.
+
 ## [2.9.0] - 2026-12-23
 
 ### Added

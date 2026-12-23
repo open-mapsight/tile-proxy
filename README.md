@@ -9,8 +9,7 @@ You can initialize the proxy by providing a configuration array or by pointing t
 ### Initialization
 
 Use `Proxy` when a single config serves both raster tile pipelines and Mapbox style assets. It routes style asset
-requests under `mapAssetBasePath`, including fonts, to `MapboxStyleProxy` and everything else with an `ops`
-pipeline to `Base`.
+requests under `mapAssetBasePath` to `MapboxStyleProxy` and everything else with an `ops` pipeline to `Base`.
 
 #### Combined or JSONC configuration
 ```php
@@ -53,9 +52,10 @@ sending output.
 The configuration defines the behavior of the proxy.
 
 * `cacheServerPath`: Base directory for caching tiles and map assets.
-* `cacheLockTimeout`: (Optional) Maximum seconds to wait for a raster tile lock or an opt-in Mapbox
-  asset refresh lock. Defaults to `2.85` seconds. For raster tiles, set it above the full upstream fetch
-  and processing budget.
+* `cacheLockTimeout`: (Optional) Maximum seconds to wait for a raster tile's cache lock. Defaults to `2.85` for
+  compatibility; set it above the full upstream fetch and processing budget. With the
+  [Mapbox failure options](#mapbox-upstream-failures) it also limits how long a request without a stale copy waits
+  for another request that is fetching the same map asset.
 * `cacheSharedReads`: (Raster tiles, optional) Serve fresh cache hits under a shared lock, so concurrent requests
   for the same tile do not queue behind each other. Defaults to `true`. Misses, refreshes, cooldowns and 404s still
   take the exclusive lock and fetch upstream once. Set it to `false` for a custom `PipelineRunner` whose ops write
@@ -164,30 +164,49 @@ soon. A `merge` op accepts its own `cacheBrowserTtlFail` (default 300 s) for whe
 
 #### Circuit breaker
 
-Set `"upstreamCircuitBreaker": {}` on a raster source to skip requests across cold tiles when its upstream
-is failing. The object accepts three positive integer settings: `failureThreshold` (default 5),
-`failureWindow` (default 30 seconds), and `openTtl` (default 30 seconds). The window starts at the first
-temporary failure and counts failures even if other requests succeed during it. Permanent 4xx responses
-do not count. An open circuit follows the temporary-failure fallback without starting a per-tile cooldown
-for a skipped fetch. Temporary raster misses send 404 with `Cache-Control: no-store`. Fresh cache hits
-keep their existing TTL.
+Per-tile cooldowns do not help when an upstream is down: every other tile still waits for its own timeout. Set
+`upstreamCircuitBreaker` on a raster source to stop asking a failing upstream for a while, for all tiles and in all
+PHP workers. It is off by default; `false` turns it off as well.
 
-The breaker groups requests by source cache name and requested HTTP(S) origin, including scheme and port.
-Different mirror origins have separate circuits. Requests still select one mirror at a time. After the
-open period, one worker probes upstream. A temporary failure reopens the circuit. A usable response or a
-permanent 4xx closes it. Breaker-enabled HTTP fetches default to a 30-second Guzzle transport timeout.
-An explicit `upstreamHttp.timeout` must be finite and at least 0.001 seconds.
+```jsonc
+"upstreamHttp": { "timeout": 5, "connect_timeout": 2 },
+"cacheLockTimeout": 6,
+"ops": [
+    {
+        // ...
+        "cacheServer5xxTtl": 60,
+        "upstreamCircuitBreaker": {
+            "failureThreshold": 5, // temporary failures that open the circuit (default 5)
+            "failureWindow": 60,   // seconds in which they have to happen (default 60)
+            "openTtl": 30          // seconds without requests before a probe (default 30)
+        }
+    }
+]
+```
 
-The timeout applies per transfer with cURL. Redirects can each use that budget. The PHP stream handler
-can continue reading as long as response bytes arrive within its I/O timeout. The probe holds its lock
-until the fetch and validation finish. The probe can therefore take longer than 30 seconds.
-Use cURL and set `upstreamHttp.allow_redirects` to `false` to limit a probe to one timed transfer.
+* Temporary failures count: transport errors, timeouts, HTTP 5xx, 408, 425 and 429, and unusable bodies. Other 4xx
+  responses and HTTP 204 do not. Successful requests in between do not reset the count, so raise
+  `failureThreshold` for a busy proxy whose upstream fails for some tiles only. `Retry-After` headers from the
+  upstream are not evaluated.
+* While the circuit is open, expired tiles are served from the cache with `cacheBrowserTtlFail`. Missing tiles are
+  answered with 404 and `Cache-Control: no-store`. A skipped fetch does not start a cooldown for the tile.
+* After `openTtl`, one request probes the upstream while the others are still skipped. A temporary failure reopens
+  the circuit, any other answer closes it.
+* Circuits are separate for each `cacheServerName` and upstream origin (scheme, host and port). With several `urls`,
+  each request still picks one at random, also if its circuit is open.
+* If a tile's lock is not released within `cacheLockTimeout` because another request waits for the upstream, an
+  expired copy is served instead of an error. This needs `cacheSharedReads`.
 
-State lives in the reserved `.upstream-circuits` directory under `cacheServerPath`. Workers sharing it
-need synchronized clocks, compatible filesystem permissions, and working cross-worker `flock()` on the
-same filesystem. Keep state and probe lock files in place while workers are running. If circuit storage fails,
-upstream fetches continue and a warning is emitted through the configured logger. The logger also warns
-when the circuit opens, reopens, or recovers. Skipped requests do not each generate a warning.
+Set a short `upstreamHttp.timeout`. Failures count when they complete, so the breaker cannot open before the first
+timeouts have passed, and `failureThreshold` failures have to fit into `failureWindow`. With the breaker, the timeout
+defaults to 30 seconds and has to be at least 0.001. It applies to each transfer; redirects can each use it in full
+unless `allow_redirects` is `false`. Without the cURL extension, PHP's stream handler only limits the time between
+received bytes.
+
+State is kept in `.upstream-circuits` below `cacheServerPath`, which `CachePruner` leaves alone. Workers that share it
+need synchronized clocks, compatible file permissions and a file system on which `flock()` works between them. If the
+state cannot be read or written, requests go to the upstream as without a breaker and a warning is logged. Unreadable
+content counts as a closed circuit. The logger also reports when a circuit opens, reopens and recovers.
 
 #### Caching upstream tile 404s
 
@@ -203,8 +222,7 @@ integer seconds. When the policy is enabled, each omitted setting defaults to ze
   TTL is capped by the remaining server cooldown. A vector 404 also respects the TTL cap of any stale
   style or TileJSON it used. If a refresh lock is busy, the proxy applies any active cooldown and
   its corresponding browser TTL. With no active cooldown and the 404 policy enabled, stale tile
-  bytes are sent with `max-age=0`. The HTTP sender caps very large browser TTLs to the latest
-  representable HTTP date.
+  bytes are sent with `max-age=0`. Both settings are capped at 2147483647 seconds.
 
 Stale tile bytes can still be served and retain their age. Missing responses have no Last-Modified header
 and cannot produce a 304. Raster errors other than an upstream 404 use their usual cooldowns and send
@@ -541,37 +559,49 @@ Generated asset routes use the same base path:
 
 ### Mapbox upstream failures
 
-Set `"upstreamFailureCache": {}` on a named style to enable per-asset retry cooldowns. The object accepts
-`cacheServer4xxTtl` (default 3600 seconds), `cacheServer5xxTtl` (default 300 seconds) and
-`cacheBrowserTtlFail` (default 300 seconds). These are non-negative integers. Zero disables the corresponding
-server cooldown or makes stale client responses immediately stale.
+By default, an asset that cannot be refreshed is served from its stale copy with the full browser TTL, a missing one is
+answered with 400, and the next request asks the upstream again. Two options per style change that. They can be
+combined, and `false` or omitting them keeps the default:
 
-A temporary failure serves stale bytes with the shorter browser TTL. The cap also applies when a stale
-style or TileJSON document was used to resolve another asset. If no stale bytes are available, the proxy
-returns HTTP 503 with `Cache-Control: no-store` and includes `Retry-After` when a per-asset temporary
-cooldown is recorded. Permanent 4xx responses keep the existing stale fallback
-and cold-asset error behavior. Enabled refreshes share up to 256 stable lock files per cache root and
-use the root `cacheLockTimeout`. Assets assigned to the same lock may wait for each other. An unavailable
-lock serves stale data or returns 503. Failed cache writes are logged and the response can still be served.
-This also applies to a style that only enables the vector tile 404 policy. Workers sharing that cache
-need compatible permissions and cross-worker `flock()`.
+```jsonc
+"styles": {
+    "example": {
+        // ...
+        "upstreamCircuitBreaker": {},     // same settings as for raster sources
+        "upstreamFailureCache": {
+            "cacheServer5xxTtl": 60,      // retry an asset after a temporary failure (default 300)
+            "cacheServer4xxTtl": 3600,    // retry an asset after any other 4xx (default 3600)
+            "cacheBrowserTtlFail": 60     // browser TTL while a stale asset is served (default 300)
+        }
+    }
+}
+```
 
-The raster cache pruner leaves Mapbox payloads, locks and retry metadata in place. Each distinct failed
-asset with a nonzero cooldown can leave one sidecar. Remove unused Mapbox entries separately with all
-workers for that cache stopped.
+`upstreamCircuitBreaker` works as described [above](#circuit-breaker), with one circuit per style and upstream origin
+for all asset types. `upstreamFailureCache` adds a cooldown for each asset. Its values are non-negative integers;
+zero disables the cooldown or makes stale responses expire immediately. With either option:
 
-The same [circuit breaker settings](#circuit-breaker) can be enabled on a named style. Assets on the same
-requested origin within that style share a circuit. The breaker can be enabled independently of the
-per-asset cooldowns.
+* After a temporary failure, stale bytes are sent with `cacheBrowserTtlFail`. This also applies to tiles that were
+  resolved through a stale style or TileJSON document. Missing assets are answered with 503 and
+  `Cache-Control: no-store`, plus `Retry-After` during a cooldown. Other 4xx responses keep the default behavior.
+* Only one request at a time refreshes an asset. Others get the stale copy at once, or wait for up to
+  `cacheLockTimeout` if there is none.
+* A refresh only replaces the cached copy if it is HTTP 200 and usable: style and TileJSON documents have to pass the
+  same URL policy and rewrites as the public routes, vector sources need tiles or a TileJSON URL, sprite indexes and
+  PNGs and Fontsource CSS need the expected content. Rejected responses count as temporary failures and are logged
+  with the reason. Cached copies that fail these checks are treated as missing; to resolve a tile, a cached style only
+  has to be readable.
+* Empty vector tiles and glyphs (HTTP 204 or a zero-length body) are still not cached or served, but they do not open
+  the circuit.
+* If the cache cannot be written, the asset is served from the upstream and a warning is logged.
 
-Styles with a circuit breaker or per-asset failure cache validate refreshes and existing cache entries.
-A refresh must be HTTP 200 with a usable body. Style and TileJSON references must pass the same policy
-and rewrites used by the routes, and the resulting documents must serialize successfully. Vector sources
-need usable tile templates or a TileJSON URL. Sprite indexes and PNGs must have the expected structure
-and format. Fontsource CSS must contain the configured faces and subsets. A rejected refresh leaves
-usable stale bytes in place. Unusable cached entries are treated as misses. The vector 404 policy by itself
-applies only to tile responses. With these options omitted, Mapbox retains its existing per-route checks
-and warm cache path.
+Each failed asset with a cooldown leaves a small `.failure.json` file next to its cache file until the next successful
+refresh. `CachePruner` does not clean up the `mapbox-style-proxy` directory. The
+[tile 404 policy](#caching-upstream-tile-404s) can be used with or without these options and uses the same files and
+locks for tiles.
+
+Applications that call `MapboxStyleProxy::handleRequest()` and send the response themselves have to apply
+`HttpResponse::$statusCode` and `$retryAfter`; `HttpResponse::send()` does.
 
 ### Web fonts for OpenLayers
 
