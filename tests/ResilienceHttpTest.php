@@ -33,10 +33,13 @@ class ResilienceHttpTest extends TestCase
         );
         self::assertIsResource($this->server);
         stream_set_timeout($this->serverPipes[2], 5);
-        $startup = fgets($this->serverPipes[2]);
-        self::assertIsString($startup);
-        self::assertMatchesRegularExpression('#http://127\.0\.0\.1:\d+#', $startup);
-        preg_match('#http://127\.0\.0\.1:\d+#', $startup, $matches);
+        // PHP can print startup warnings, for example about JIT, before the server announces its address.
+        $startup = '';
+        do {
+            $line = fgets($this->serverPipes[2]);
+            self::assertIsString($line, 'PHP built-in server did not start: ' . $startup);
+            $startup .= $line;
+        } while (preg_match('#http://127\.0\.0\.1:\d+#', $line, $matches) !== 1);
         $this->baseUrl = $matches[0];
     }
 
