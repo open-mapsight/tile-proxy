@@ -1,0 +1,195 @@
+{
+  "generator": "OpenMapsight\\TileProxy\\Ops\\ColorKeyOp (PHP GD)",
+  "alphaModel": "GD 7-bit alpha, exported as RGBA8 with a8 = 255 - ((a7 << 1) + (a7 >> 6))",
+  "tiles": [
+    {
+      "z": 13,
+      "x": 4335,
+      "y": 2696,
+      "rgbaSha256": "4d6fc77535f2337b17d62f55bf5f725da5f3469b0cffe91a6f5a1fa73027774e"
+    },
+    {
+      "z": 14,
+      "x": 8670,
+      "y": 5392,
+      "rgbaSha256": "7237f0557343e61adeed6e1c86ba04de19d7f974bf017f660724a2dfb3b791a2"
+    },
+    {
+      "z": 15,
+      "x": 17340,
+      "y": 10785,
+      "rgbaSha256": "e0c3804c6a7007f4e88f102b918bde6e5d1b68ece631ee23214cddf99b8a40b4"
+    },
+    {
+      "z": 15,
+      "x": 17341,
+      "y": 10784,
+      "rgbaSha256": "26ad0e0bb240ba0f7199b21dd32cc72230d0defbd053bd022ab4a128cc4a147c"
+    },
+    {
+      "z": 16,
+      "x": 34683,
+      "y": 21569,
+      "rgbaSha256": "506e7b12c8b786457cefd9645a38ca594398f2fecc16524fd7062f9278898b9c"
+    }
+  ],
+  "cases": [
+    {
+      "name": "readme-stadtplan-ink",
+      "tile": {
+        "z": 15,
+        "x": 17341,
+        "y": 10784
+      },
+      "ops": [
+        {
+          "op": "colorKey",
+          "colors": [
+            "#ffffff",
+            "#fff8bd",
+            "#d0d0d0"
+          ],
+          "fuzz": 8,
+          "fromEdges": false,
+          "soft": true,
+          "feather": 2,
+          "protectDarkerThan": 80
+        }
+      ],
+      "rgbaSha256": "7105582f00bbd4732300ce8b169982727c6886a39c1a186b1a5f0757cbdb085d"
+    },
+    {
+      "name": "hard-edge-flood-land",
+      "tile": {
+        "z": 15,
+        "x": 17341,
+        "y": 10784
+      },
+      "ops": [
+        {
+          "op": "colorKey",
+          "colors": [
+            "#f2efe9"
+          ],
+          "fuzz": 6
+        }
+      ],
+      "rgbaSha256": "cd6264eb3f7fd362c16b1f7b035ee51185c6e9cda1511315e487ef4c0ceb71a8"
+    },
+    {
+      "name": "global-hard-key",
+      "tile": {
+        "z": 14,
+        "x": 8670,
+        "y": 5392
+      },
+      "ops": [
+        {
+          "op": "colorKey",
+          "colors": [
+            "#f2efe9",
+            "#cdebb0"
+          ],
+          "fuzz": 4,
+          "fromEdges": false
+        }
+      ],
+      "rgbaSha256": "11d59c8bae5d79b21129074e4129df06252a28a5d850b8fdbf101440f0274d75"
+    },
+    {
+      "name": "soft-global-fuzz-24",
+      "tile": {
+        "z": 15,
+        "x": 17340,
+        "y": 10785
+      },
+      "ops": [
+        {
+          "op": "colorKey",
+          "colors": [
+            "#ffffff",
+            "#fff8bd"
+          ],
+          "fuzz": 24,
+          "fromEdges": false,
+          "soft": true
+        }
+      ],
+      "rgbaSha256": "36bc07e5ae47c9a7e96d3ed850dda94a19a23cfc4c91567e745794bda5ceda43"
+    },
+    {
+      "name": "edge-flood-soft-feather",
+      "tile": {
+        "z": 16,
+        "x": 34683,
+        "y": 21569
+      },
+      "ops": [
+        {
+          "op": "colorKey",
+          "colors": [
+            "#f2efe9"
+          ],
+          "fuzz": 12,
+          "fromEdges": true,
+          "soft": true,
+          "feather": 3
+        }
+      ],
+      "rgbaSha256": "99832b6d715d16d8664deada94463e25f07824c64a1a90c650626797f82d7192"
+    },
+    {
+      "name": "protect-dark-ink-zero-feather",
+      "tile": {
+        "z": 15,
+        "x": 17341,
+        "y": 10784
+      },
+      "ops": [
+        {
+          "op": "colorKey",
+          "colors": [
+            "#ffffff",
+            "#d0d0d0"
+          ],
+          "fuzz": 32,
+          "fromEdges": false,
+          "soft": true,
+          "protectDarkerThan": 90
+        }
+      ],
+      "rgbaSha256": "deafbc631ece113b4ce33d9e3922a55e89ec67ae02d8c05976ec618c91add1c2"
+    },
+    {
+      "name": "chained-edge-then-global",
+      "tile": {
+        "z": 14,
+        "x": 8670,
+        "y": 5392
+      },
+      "ops": [
+        {
+          "op": "colorKey",
+          "colors": [
+            "#f2efe9"
+          ],
+          "fuzz": 6,
+          "fromEdges": true
+        },
+        {
+          "op": "colorKey",
+          "colors": [
+            "#ffffff",
+            "#fff8bd"
+          ],
+          "fuzz": 8,
+          "fromEdges": false,
+          "soft": true,
+          "feather": 1,
+          "protectDarkerThan": 70
+        }
+      ],
+      "rgbaSha256": "2f637e8ba0a9ebae79717e6bf73ab18ee777837e9ff676299a26882ae1fb9878"
+    }
+  ]
+}

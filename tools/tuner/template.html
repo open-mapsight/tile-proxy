@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="%%CSP%%">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Offline interactive colorKey tuner for open-mapsight/tile-proxy, pixel-exact with PHP ColorKeyOp.">
+<title>tile-proxy colorKey tuner</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='2' width='13' height='13' rx='2' fill='%23257de0'/%3E%3Crect x='17' y='2' width='13' height='13' rx='2' fill='%23aad3df'/%3E%3Crect x='2' y='17' width='13' height='13' rx='2' fill='%23cdebb0'/%3E%3Crect x='17' y='17' width='13' height='13' rx='2' fill='%23f47230'/%3E%3C/svg%3E">
+<style>/*%%STYLES%%*/</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="2" y="2" width="13" height="13" rx="2" fill="#257de0"></rect>
+      <rect x="17" y="2" width="13" height="13" rx="2" fill="#aad3df"></rect>
+      <rect x="2" y="17" width="13" height="13" rx="2" fill="#cdebb0"></rect>
+      <rect x="17" y="17" width="13" height="13" rx="2" fill="#f47230"></rect>
+    </svg>
+    <div>
+      <h1>tile-proxy colorKey tuner</h1>
+      <p class="sub">Interactive <code>colorKey</code> pipeline tuner, pixel-exact with PHP <code>ColorKeyOp</code> · works completely offline</p>
+    </div>
+  </div>
+  <button id="theme-btn" class="btn ghost" type="button">Theme: auto</button>
+</header>
+<main>
+  <section id="tuner" class="section" aria-labelledby="tuner-h">
+    <div class="section-head">
+      <h2 id="tuner-h">ColorKey tuner</h2>
+      <p>Tune <code>colors</code>, <code>fuzz</code>, <code>fromEdges</code>, <code>soft</code>, <code>feather</code>, and <code>protectDarkerThan</code> against synthetic street-map tiles or your own local tile PNG. Each tile runs through the pipeline independently, matching PHP GD's 7-bit alpha arithmetic, and exports a ready-to-paste JSONC <code>ops</code> snippet.</p>
+    </div>
+    <div class="tuner-grid">
+      <aside class="panel controls" id="controls" aria-label="Op pipeline"></aside>
+      <div class="preview-col">
+        <div class="toolbar" id="preview-toolbar"></div>
+        <div class="panel preview">
+          <div class="stage checker" id="stage" role="img" aria-label="Before/after preview of map tiles">
+            <canvas id="cv-before" width="768" height="512"></canvas>
+            <canvas id="cv-after" width="768" height="512"></canvas>
+            <div class="split-line" id="split-line"></div>
+            <span class="split-tag" id="tag-before">before</span>
+            <span class="split-tag" id="tag-after">after</span>
+          </div>
+        </div>
+        <div class="stats" id="stats" role="status"></div>
+        <div class="inspector" id="inspector"><span class="hint">Hover the map to inspect pixels.</span></div>
+        <div class="panel export" id="export"></div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer>open-mapsight/tile-proxy · single self-contained file: zero network requests, strict hash-pinned CSP</footer>
+<script type="application/json" id="tp-data">%%DATA%%</script>
+<script>//%%SCRIPT%%</script>
+</body>
+</html>
