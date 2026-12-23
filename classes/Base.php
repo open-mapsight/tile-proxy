@@ -47,7 +47,8 @@ class Base
         $metadataPath = $cachePath . '-.metadata';
         $timeout = (float)($cfg['cacheLockTimeout'] ?? 2.85);
 
-        if (($cfg['cacheSharedReads'] ?? true) !== false) {
+        $sharedReads = ($cfg['cacheSharedReads'] ?? true) !== false;
+        if ($sharedReads) {
             $start = hrtime(true);
             $response = static::handleCachedTileRequest($cfg, $processorClass, $reqArgs, $cachePath, $metadataPath, $timeout);
             if ($response !== null) {
@@ -60,6 +61,17 @@ class Base
 
         $lock = FileLock::acquire($metadataPath, $timeout);
         if ($lock === null) {
+            // Another request is probably still waiting for a hanging upstream. Sources with a circuit
+            // breaker fall back to their expired copy, which is safe to read without the lock.
+            if ($sharedReads && self::usesCircuitBreaker($cfg['ops'])) {
+                $response = self::readTileResponse($cfg, $processorClass, $reqArgs, $cachePath, new Metadata(
+                    $metadataPath, true, $cfg['cacheServerPath'] ?? null, true
+                ));
+                if ($response !== null) {
+                    return $response;
+                }
+            }
+
             if (isset($cfg['yoloOnLockTimeout']) && $cfg['yoloOnLockTimeout'] === true) {
                 @error_log('Yoloed lock for "' . $metadataPath . '"' . "\n");
             } else {
@@ -70,7 +82,7 @@ class Base
         $meta = null;
         $metaSaved = false;
         try {
-            $meta = new Metadata($metadataPath);
+            $meta = new Metadata($metadataPath, false, $cfg['cacheServerPath'] ?? null);
 
             /** @var Result $res */
             $res = call_user_func(
@@ -163,29 +175,10 @@ class Base
         }
 
         try {
-            $meta = new Metadata($metadataPath, true);
-
-            /** @var Result $res */
-            $res = call_user_func(
-                [$processorClass, 'run'],
-                $cfg['ops'],
-                $reqArgs,
-                $cachePath,
-                new MetadataScope($meta, ''),
-                $cfg['upstreamHttp'] ?? []
-            );
-
-            if ($res->failure !== null) {
-                return null;
-            }
-
-            $res->checkpointCache();
-            if (Metadata::isWriteRequired($meta)) {
-                return null;
-            }
-
-            $response = static::buildTileResponse($res);
-            if ($response->isNotFound()) {
+            $response = self::readTileResponse($cfg, $processorClass, $reqArgs, $cachePath, new Metadata(
+                $metadataPath, true, $cfg['cacheServerPath'] ?? null
+            ));
+            if ($response === null) {
                 return null;
             }
 
@@ -199,11 +192,62 @@ class Base
         }
     }
 
+    /** Whether any source, including those of merged layers, has a circuit breaker. */
+    private static function usesCircuitBreaker(array $ops): bool
+    {
+        foreach ($ops as $op) {
+            if (($op['upstreamCircuitBreaker'] ?? false) !== false
+                || (is_array($op['ops'] ?? null) && self::usesCircuitBreaker($op['ops']))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Build the response from cache files and read-only metadata. Returns null when the request has to
+     * fetch, write or answer 404.
+     *
+     * @param array<string, string|null> $reqArgs
+     */
+    private static function readTileResponse(
+        array    $cfg,
+        string   $processorClass,
+        array    $reqArgs,
+        string   $cachePath,
+        Metadata $meta
+    ): ?HttpResponse
+    {
+        /** @var Result $res */
+        $res = call_user_func(
+            [$processorClass, 'run'],
+            $cfg['ops'],
+            $reqArgs,
+            $cachePath,
+            new MetadataScope($meta, ''),
+            $cfg['upstreamHttp'] ?? []
+        );
+
+        if ($res->failure !== null) {
+            return null;
+        }
+
+        $res->checkpointCache();
+        if (Metadata::isWriteRequired($meta)) {
+            return null;
+        }
+
+        $response = static::buildTileResponse($res);
+        return $response->isNotFound() ? null : $response;
+    }
+
     public static function buildTileResponse(Result $res): HttpResponse
     {
         $data = $res->getData();
         if ($data === null) {
-            return new HttpResponse(null, null, null, null);
+            return HttpResponse::missing($res->cacheBrowserTtlNotFound);
         }
 
         assert($res->mimeType !== null);

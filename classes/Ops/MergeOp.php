@@ -37,6 +37,7 @@ class MergeOp implements OpHandler
             $res->getMetadata(),
             $this->upstreamHttp
         );
+        $res->useServedMTime = $res->useServedMTime || $subRes->useServedMTime;
 
         if ($subRes->failure !== null) {
             // The layer is left out of this tile; let browsers retry it soon.

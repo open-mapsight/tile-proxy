@@ -8,6 +8,17 @@ use Exception;
 class Result
 {
     public ?int $cacheBrowserTtl = null;
+
+    /** @internal Browser TTL for a 404 response; null keeps the 404 without cache headers. */
+    public ?int $cacheBrowserTtlNotFound = null;
+
+    /**
+     * @internal Report the mtime of the cached file that is served instead of the first source's. A layer
+     * that was missing during an upstream failure changes the merged tile but not that source, so clients
+     * would otherwise keep revalidating the incomplete tile with 304.
+     */
+    public bool $useServedMTime = false;
+
     public ?string $mimeType = null;
     public ?int $cacheMTime = null;
     public ?Exception $failure = null;
@@ -62,6 +73,10 @@ class Result
         $d = @file_get_contents($path);
         if ($d === false) {
             $d = null;
+        }
+        if ($d !== null && $this->useServedMTime) {
+            $mTime = @filemtime($path);
+            $this->cacheMTime = $mTime === false ? null : $mTime;
         }
         $this->data = $d;
         return $d;

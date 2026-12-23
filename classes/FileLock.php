@@ -76,6 +76,23 @@ final class FileLock
         } while (true);
     }
 
+    /** Wait for a lock file that is never replaced or removed while workers use it. */
+    public static function acquireStable(string $path): self
+    {
+        Utils::mkdirp(dirname($path));
+        $handle = @fopen($path, 'c+b');
+        if ($handle === false) {
+            throw new RuntimeException('Could not open lock file "' . $path . '"');
+        }
+
+        if (!@flock($handle, LOCK_EX)) {
+            fclose($handle);
+            throw new RuntimeException('Could not lock file "' . $path . '"');
+        }
+
+        return new self($handle);
+    }
+
     /** @param resource $handle */
     private static function isCurrentFile($handle, string $path): bool
     {
