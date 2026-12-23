@@ -20,6 +20,12 @@ class MetadataScope
         return $this->getRootMetadata()->getCacheRoot();
     }
 
+    /** @internal */
+    public function acceptsStale(): bool
+    {
+        return $this->getRootMetadata()->acceptsStale();
+    }
+
     private function getRootMetadata(): Metadata
     {
         $ref = $this->ref;

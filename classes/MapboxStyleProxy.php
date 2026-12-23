@@ -4,9 +4,9 @@ declare(strict_types=1);
 namespace OpenMapsight\TileProxy;
 
 use InvalidArgumentException;
-use JsonException;
 use RuntimeException;
 use stdClass;
+use Throwable;
 
 class MapboxStyleProxy
 {
@@ -20,6 +20,9 @@ class MapboxStyleProxy
         'font' => 2592000,
     ];
 
+    /** Browser TTL limit from stale or failed assets this response was built from. */
+    private ?int $responseTtlCap = null;
+
     public static function run(array $cfg, string $requestPath): void
     {
         HttpResponse::sendRequest(
@@ -27,8 +30,6 @@ class MapboxStyleProxy
             static fn () => self::handleRequest($cfg, $requestPath)
         );
     }
-
-    private ?int $responseTtlCap = null;
 
     public static function handleRequest(array $cfg, string $requestPath): HttpResponse
     {
@@ -426,7 +427,7 @@ class MapboxStyleProxy
     private function getUpstreamSource(array $cfg, string $styleName, string $sourceName): array
     {
         $styleCfg = self::getStyleCfg($cfg, $styleName);
-        $style = self::decodeJson($this->fetchStyle($cfg, $styleName, $styleCfg));
+        $style = $this->fetchStyleDocument($cfg, $styleName, $styleCfg);
         $styleUrl = self::getUpstreamStyleUrl($styleCfg, $styleName);
 
         if (empty($style['sources'][$sourceName]) || !is_array($style['sources'][$sourceName])) {
@@ -464,6 +465,7 @@ class MapboxStyleProxy
         string $styleName,
         array $styleCfg,
         ?string &$prepared = null,
+        ?callable $validateCached = null,
     ): string {
         $url = self::getUpstreamStyleUrl($styleCfg, $styleName);
         $prepare = null;
@@ -479,7 +481,34 @@ class MapboxStyleProxy
             };
         }
 
-        return $this->fetchWithCache($cfg, $styleName, $styleCfg, 'style', $url, $prepare);
+        return $this->fetchWithCache($cfg, $styleName, $styleCfg, 'style', $url, $prepare, $validateCached);
+    }
+
+    /**
+     * The upstream style for resolving another asset. Cached bytes only have to be readable here: preparing
+     * the complete public style again for every tile would cost far more than serving the tile.
+     */
+    private function fetchStyleDocument(array $cfg, string $styleName, array $styleCfg): array
+    {
+        $document = null;
+        $decodedBody = null;
+        $validateCached = null;
+        if (self::validatesDocuments($styleCfg)) {
+            $validateCached = static function (string $body) use (&$document, &$decodedBody): void {
+                if ($body !== $decodedBody) {
+                    $document = self::decodeJson($body);
+                    $decodedBody = $body;
+                }
+                if (!is_array($document['sources'] ?? null)) {
+                    throw new UserException('Style does not define sources');
+                }
+            };
+        }
+
+        $prepared = null;
+        $body = $this->fetchStyle($cfg, $styleName, $styleCfg, $prepared, $validateCached);
+
+        return $body === $decodedBody ? $document : self::decodeJson($body);
     }
 
     private static function serializeStyle(array $cfg, string $styleName, array $styleCfg, array $style): string
@@ -530,6 +559,10 @@ class MapboxStyleProxy
         return $styleCfg['upstreamStyleUrl'];
     }
 
+    /**
+     * @param callable(string): mixed|null $validate Throws if a response cannot be used. Applies with the resilience options.
+     * @param callable(string): mixed|null $validateCached Replaces all checks for bytes that are already cached.
+     */
     private function fetchWithCache(
         array $cfg,
         string $styleName,
@@ -537,6 +570,7 @@ class MapboxStyleProxy
         string $resourceType,
         string $upstreamUrl,
         ?callable $validate = null,
+        ?callable $validateCached = null,
     ): string {
         UpstreamUrlPolicy::assertAllowedUpstreamUrl($styleCfg, $upstreamUrl);
 
@@ -546,8 +580,8 @@ class MapboxStyleProxy
         $breakerConfig = $styleCfg['upstreamCircuitBreaker'] ?? null;
         $resilienceEnabled = $failureConfig !== null || $breakerConfig !== null;
         $notFound = $resourceType === 'tile' ? TileNotFoundPolicy::fromConfig($styleCfg) : null;
-        $cached = DiskCache::readFresh($cachePath, $cacheTtl);
         if (!$resilienceEnabled && $notFound === null) {
+            $cached = DiskCache::readFresh($cachePath, $cacheTtl);
             if ($cached !== null) {
                 return $cached;
             }
@@ -562,17 +596,35 @@ class MapboxStyleProxy
         }
 
         $cacheKind = self::cacheKind($resourceType, $upstreamUrl);
-        $validationError = static function (string $body) use ($cacheKind, $validate): ?string {
-            if (!self::isUsableAsset($body, $cacheKind)) {
-                return 'Invalid upstream map asset body';
+        $lastValidated = null;
+        $lastError = null;
+        $validationError = static function (string $body) use (
+            $cacheKind, $validate, &$lastValidated, &$lastError
+        ): ?string {
+            // Stale bytes can be checked before and after waiting for the lock.
+            if ($lastValidated === $body) {
+                return $lastError;
             }
 
-            try {
-                if ($validate !== null) {
+            $lastError = self::isUsableAsset($body, $cacheKind) ? null : 'Invalid upstream map asset body';
+            if ($lastError === null && $validate !== null) {
+                try {
                     $validate($body);
+                } catch (Throwable $error) {
+                    $lastError = $error->getMessage();
                 }
+            }
+            $lastValidated = $body;
+
+            return $lastError;
+        };
+        $cachedError = $validateCached === null ? $validationError : static function (string $body) use (
+            $validateCached
+        ): ?string {
+            try {
+                $validateCached($body);
                 return null;
-            } catch (JsonException|RuntimeException $error) {
+            } catch (Throwable $error) {
                 return $error->getMessage();
             }
         };
@@ -581,12 +633,19 @@ class MapboxStyleProxy
             $cfg['upstreamHttp'] = UpstreamCircuitBreaker::withHttpTimeout($upstreamUrl, $cfg['upstreamHttp'] ?? []);
         }
         $fetch = static fn () => self::fetchAsset($cfg, $styleCfg, $resourceType, $upstreamUrl, $validationError);
-        if ($cached !== null && $validationError($cached) === null) {
+        $readFresh = static function () use ($cachePath, $cacheTtl, $cachedError): ?string {
+            clearstatcache(true, $cachePath);
+            $cached = DiskCache::readFresh($cachePath, $cacheTtl);
+
+            return $cached !== null && $cachedError($cached) === null ? $cached : null;
+        };
+        $cached = $readFresh();
+        if ($cached !== null) {
             return $cached;
         }
 
         if ($failureConfig !== null && !is_array($failureConfig)) {
-            throw new InvalidArgumentException('upstreamFailureCache must be an object');
+            throw new InvalidArgumentException('upstreamFailureCache must be an object or false');
         }
 
         $cooldowns = [
@@ -596,43 +655,64 @@ class MapboxStyleProxy
         ];
         $failureBrowserTtl = self::failureTtl($failureConfig, 'cacheBrowserTtlFail', 300);
         $breaker = $breakerConfig === null ? null : new UpstreamCircuitBreaker($cfg['cacheServerPath'], $breakerConfig);
-        // A bounded pool avoids one permanent lock file for every requested tile.
-        $lockPath = rtrim($cfg['cacheServerPath'], '/') . '/mapbox-style-proxy/.locks/'
-            . substr(hash('sha256', serialize([$styleName, $resourceType, $upstreamUrl])), 0, 2) . '.lock';
-        try {
-            $lock = FileLock::acquire($lockPath, (float)($cfg['cacheLockTimeout'] ?? 2.85));
-        } catch (RuntimeException) {
-            Log::warning('Could not lock Mapbox asset cache', ['resourceType' => $resourceType]);
-            $lock = null;
+
+        $failurePath = $cachePath . '.failure.json';
+        $failure = null;
+        $inCooldown = static function () use ($failurePath, $cooldowns, &$failure): bool {
+            $failure = self::readFailure($failurePath, $cooldowns);
+
+            return $failure !== null && $failure['remaining'] > 0;
+        };
+        $serveCooldown = function () use (
+            $cachePath, $cachedError, $failureBrowserTtl, $notFound, &$failure
+        ): string {
+            $temporary = $failure['kind'] === 'temporary';
+
+            return $this->serveFailedAsset(
+                $cachePath,
+                $cachedError,
+                $temporary ? $failureBrowserTtl : null,
+                $failure['kind'] === 'notFound' ? $notFound?->browserTtl($failure['at']) : null,
+                $temporary ? $failure['remaining'] : null,
+            );
+        };
+        if ($inCooldown()) {
+            return $serveCooldown();
         }
+
+        // Another request is already refreshing the asset if its lock is taken. Only wait for the result
+        // when there is no stale copy to answer with.
+        $stale = DiskCache::read($cachePath);
+        $hasStale = $stale !== null && $cachedError($stale) === null;
+        $lockPath = $cachePath . '.lock';
+        $canLock = self::isWritableDirectory(dirname($lockPath));
+        $lock = null;
+        if ($canLock) {
+            try {
+                $lock = FileLock::acquire($lockPath, $hasStale ? 0 : (float)($cfg['cacheLockTimeout'] ?? 2.85));
+            } catch (RuntimeException) {
+                $canLock = false;
+            }
+        }
+        if (!$canLock) {
+            // Without usable cache storage there is nothing to coordinate; answer from upstream.
+            Log::warning('Could not lock Mapbox asset cache', ['resourceType' => $resourceType, 'url' => $upstreamUrl]);
+        }
+
         try {
-            $cached = DiskCache::readFresh($cachePath, $cacheTtl);
-            if ($cached !== null && $validationError($cached) === null) {
+            $cached = $readFresh();
+            if ($cached !== null) {
                 return $cached;
             }
-
-            $failurePath = $cachePath . '.failure.json';
-            $failure = json_decode(DiskCache::read($failurePath) ?? '', true);
-            $kind = $failure['kind'] ?? null;
-            $at = $failure['at'] ?? null;
-            if (is_int($at) && $at >= 0 && is_string($kind) && isset($cooldowns[$kind])) {
-                $remaining = $cooldowns[$kind] - max(0, time() - $at);
-                if ($remaining > 0) {
-                    return $this->serveFailedAsset(
-                        $cachePath,
-                        $validationError,
-                        $kind === 'temporary' ? $failureBrowserTtl : null,
-                        $kind === 'notFound' ? $notFound?->browserTtl($at) : null,
-                        $kind === 'temporary' ? $remaining : null,
-                    );
-                }
+            if ($inCooldown()) {
+                return $serveCooldown();
             }
 
-            if ($lock === null) {
+            if ($lock === null && $canLock) {
                 // The current refresh may still record a 404. Avoid extending the stale tile's TTL
                 // when the 404 policy applies and we could not read an active cooldown.
                 $ttl = $notFound === null ? $failureBrowserTtl : 0;
-                return $this->serveFailedAsset($cachePath, $validationError, temporaryTtl: $ttl);
+                return $this->serveFailedAsset($cachePath, $cachedError, temporaryTtl: $ttl);
             }
 
             $result = $breaker === null ? $fetch() : $breaker->fetch('mapbox:' . $styleName, $upstreamUrl, $fetch);
@@ -665,26 +745,61 @@ class MapboxStyleProxy
 
             return $this->serveFailedAsset(
                 $cachePath,
-                $validationError,
+                $cachedError,
                 $kind === 'temporary' && $resilienceEnabled ? $failureBrowserTtl : null,
                 $kind === 'notFound' ? $notFound?->browserTtl($now) : null,
                 $kind === 'temporary' && $savedCooldown ? max(0, $cooldowns[$kind] - max(0, time() - $now)) : null,
             );
         } finally {
-            $lock?->release();
+            if ($lock !== null) {
+                // Waiters notice the unlinked inode in FileLock::acquire() and start over.
+                @unlink($lockPath);
+                $lock->release();
+            }
         }
+    }
+
+    /**
+     * @param array<string, int> $cooldowns
+     * @return array{kind: string, at: int, remaining: int}|null
+     */
+    private static function readFailure(string $path, array $cooldowns): ?array
+    {
+        $failure = json_decode(DiskCache::read($path) ?? '', true);
+        $kind = $failure['kind'] ?? null;
+        $at = $failure['at'] ?? null;
+        if (!is_int($at) || !is_string($kind) || !isset($cooldowns[$kind])) {
+            return null;
+        }
+
+        $age = time() - $at;
+        // Ignore a timestamp from a clock that was far ahead instead of waiting for it to come true.
+        $remaining = $age < -$cooldowns[$kind] ? 0 : max(0, $cooldowns[$kind] - max(0, $age));
+
+        return ['kind' => $kind, 'at' => $at, 'remaining' => $remaining];
+    }
+
+    private static function isWritableDirectory(string $path): bool
+    {
+        try {
+            Utils::mkdirp($path);
+        } catch (RuntimeException) {
+            return false;
+        }
+
+        return is_writable($path);
     }
 
     private function serveFailedAsset(
         string $cachePath,
-        callable $validationError,
+        callable $cachedError,
         ?int $temporaryTtl,
         ?int $notFoundTtl = null,
         ?int $retryAfter = null,
     ): string {
         $stale = DiskCache::read($cachePath);
         $cap = $notFoundTtl ?? $temporaryTtl;
-        if ($stale === null || $validationError($stale) !== null) {
+        if ($stale === null || $cachedError($stale) !== null) {
             if ($cap !== null) {
                 throw new MapAssetUnavailable($notFoundTtl, $retryAfter);
             }
@@ -701,7 +816,7 @@ class MapboxStyleProxy
     private static function writeCacheBestEffort(string $path, string $body, string $resourceType): bool
     {
         try {
-            DiskCache::writeAtomically($path, $body);
+            DiskCache::write($path, $body);
             return true;
         } catch (RuntimeException) {
             Log::warning('Could not write Mapbox asset cache', ['resourceType' => $resourceType]);
@@ -715,7 +830,8 @@ class MapboxStyleProxy
         if (!is_int($value) || $value < 0) {
             throw new InvalidArgumentException("upstreamFailureCache.$key must be a non-negative integer");
         }
-        return $value;
+
+        return min($value, 2147483647);
     }
 
     private static function fetchAsset(
@@ -734,10 +850,24 @@ class MapboxStyleProxy
             self::alternateContentTypesFor($cfg, $styleCfg, $resourceType)
         );
 
-        if ($validationError !== null && $result->isSuccess()) {
+        if ($validationError === null) {
+            return $result;
+        }
+
+        // A zero-length protobuf is a valid tile without features. There is nothing to cache or serve, but
+        // it says nothing about the health of the upstream either.
+        if ($result->statusCode === 200 && $result->body === '' && in_array($resourceType, ['tile', 'glyph'], true)) {
+            return new UpstreamFetchResult(null, 204, false, error: 'empty body');
+        }
+
+        if ($result->isSuccess()) {
             $error = $result->statusCode === 200 ? $validationError($result->body) : 'Unexpected upstream map asset status';
             if ($error !== null) {
-                Log::warning('Upstream map asset response is unusable', ['resourceType' => $resourceType]);
+                Log::warning('Upstream map asset response is unusable', [
+                    'resourceType' => $resourceType,
+                    'url' => $url,
+                    'error' => $error,
+                ]);
                 return new UpstreamFetchResult(null, $result->statusCode, false, error: $error);
             }
         }
@@ -891,7 +1021,14 @@ class MapboxStyleProxy
             throw new UserException('Style "' . $styleName . '" is not configured');
         }
 
-        return $cfg['styles'][$styleName];
+        $styleCfg = $cfg['styles'][$styleName];
+        foreach (['upstreamCircuitBreaker', 'upstreamFailureCache'] as $option) {
+            if (($styleCfg[$option] ?? null) === false) {
+                unset($styleCfg[$option]);
+            }
+        }
+
+        return $styleCfg;
     }
 
     private static function getCacheTtl(array $styleCfg, string $resourceType): int

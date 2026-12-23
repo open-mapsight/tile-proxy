@@ -21,8 +21,9 @@ class SrcOp implements OpHandler
         $res->cacheBrowserTtl = $cfg['cacheBrowserTtl'];
 
         $notFound = TileNotFoundPolicy::fromConfig($cfg);
-        $breakerEnabled = isset($cfg['upstreamCircuitBreaker']);
         $metadata = $res->getMetadata();
+        $breaker = $this->createCircuitBreaker($cfg, $res);
+        $res->useServedMTime = $breaker !== null || $notFound !== null;
         if ($notFound !== null) {
             $res->cacheBrowserTtlNotFound = 0;
             $last404 = $metadata->getLast404();
@@ -32,7 +33,7 @@ class SrcOp implements OpHandler
             }
         }
 
-        $invalidateCache = (static function () use ($res, $cfg, $breakerEnabled) {
+        $invalidateCache = (static function () use ($res, $cfg, $breaker) {
             if (
                 $res->getMetadata()->getLast4xx() !== null
                 && time() - ($cfg['cacheServer4xxTtl'] ?? 3600) < $res->getMetadata()->getLast4xx()
@@ -46,7 +47,7 @@ class SrcOp implements OpHandler
                 && time() - ($cfg['cacheServer5xxTtl'] ?? 300) < $res->getMetadata()->getLast5xx()
             ) {
                 // last request failed temporarily & we're in the retry cooldown window
-                if ($breakerEnabled) {
+                if ($breaker !== null) {
                     $res->cacheBrowserTtlNotFound = 0;
                 }
                 $res->cacheBrowserTtl = min($res->cacheBrowserTtl, $cfg['cacheBrowserTtlFail'] ?? 300);
@@ -67,25 +68,31 @@ class SrcOp implements OpHandler
         })();
 
         if ($invalidateCache) {
-            if ($res->getMetadata()->isReadOnly()) {
+            $circuit = 'raster:' . $cfg['cacheServerName'];
+            if ($metadata->isReadOnly()) {
                 // A request under the shared lock must not fetch; Base repeats it under the exclusive lock.
-                $res->getMetadata()->requireWrite();
-                return $res;
-            }
-
-            $url = $this->getSrcUrl($cfg, $res);
-            $httpConfig = $cfg['upstreamHttp'] ?? [];
-            if ($breakerEnabled) {
-                $httpConfig = UpstreamCircuitBreaker::withHttpTimeout($url, $httpConfig);
-            }
-            $fetch = fn () => $this->fetchTile($url, $cfg['mimeType'], $httpConfig);
-            if ($breakerEnabled) {
-                $cacheRoot = $res->getMetadata()->getCacheRoot()
-                    ?? throw new RuntimeException('The upstream circuit breaker needs a cache root');
-                $breaker = new UpstreamCircuitBreaker($cacheRoot, $cfg['upstreamCircuitBreaker']);
-                $fetchResult = $breaker->fetch('raster:' . $cfg['cacheServerName'], $url, $fetch);
+                // That is pointless while the circuit is open: serve what the cache has.
+                if (
+                    $breaker === null
+                    || (!$metadata->acceptsStale() && !$breaker->isOpen($circuit, $this->getSrcUrl($cfg, $res)))
+                ) {
+                    $metadata->requireWrite();
+                    return $res;
+                }
+                $fetchResult = null;
             } else {
-                $fetchResult = $fetch();
+                $url = $this->getSrcUrl($cfg, $res);
+                $httpConfig = $cfg['upstreamHttp'] ?? [];
+                if ($breaker === null) {
+                    $fetchResult = $this->fetchTile($url, $cfg['mimeType'], $httpConfig);
+                } else {
+                    $httpConfig = UpstreamCircuitBreaker::withHttpTimeout($url, $httpConfig);
+                    $fetchResult = $breaker->fetch(
+                        $circuit,
+                        $url,
+                        fn () => $this->fetchTile($url, $cfg['mimeType'], $httpConfig)
+                    );
+                }
             }
 
             if ($notFound !== null && $fetchResult !== null && $metadata->getLast404() !== null) {
@@ -109,7 +116,7 @@ class SrcOp implements OpHandler
                 if ($fetchResult !== null) {
                     $metadata->setLast5xx(time());
                 }
-                if ($breakerEnabled) {
+                if ($breaker !== null) {
                     $res->cacheBrowserTtlNotFound = 0;
                 }
                 $res->cacheBrowserTtl = min($res->cacheBrowserTtl, $cfg['cacheBrowserTtlFail'] ?? 300);
@@ -117,6 +124,19 @@ class SrcOp implements OpHandler
         }
 
         return $next($res);
+    }
+
+    private function createCircuitBreaker(array $cfg, Result $res): ?UpstreamCircuitBreaker
+    {
+        $config = $cfg['upstreamCircuitBreaker'] ?? false;
+        if ($config === false) {
+            return null;
+        }
+
+        $cacheRoot = $res->getMetadata()->getCacheRoot()
+            ?? throw new RuntimeException('The upstream circuit breaker needs a cache root');
+
+        return new UpstreamCircuitBreaker($cacheRoot, $config);
     }
 
     private function applyNotFoundTtl(Result $res, int $ttl): void

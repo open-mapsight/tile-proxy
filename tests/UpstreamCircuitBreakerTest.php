@@ -50,7 +50,7 @@ class UpstreamCircuitBreakerTest extends TestCase
 
         $path = $this->statePath();
         $state = json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
-        $state['windowStart'] = time() - 31;
+        $state['windowStart'] = time() - 61;
         file_put_contents($path, json_encode($state, JSON_THROW_ON_ERROR));
 
         $second->fetch('src', self::OTHER_TILE, self::failTemporarily(...));
@@ -144,6 +144,68 @@ class UpstreamCircuitBreakerTest extends TestCase
         self::assertSame(1, json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR)['count']);
     }
 
+    public function testSkippingAndFetchingDoNotWaitForTheStateLock(): void
+    {
+        $this->breaker(2)->fetch('src', self::FIRST_TILE, self::failTemporarily(...));
+        $stateLock = FileLock::acquire(substr($this->statePath(), 0, -5) . '.lock', 0);
+        self::assertNotNull($stateLock);
+        self::assertTrue($this->breaker(2)->fetch('src', self::FIRST_TILE, self::succeed(...))->isSuccess());
+        $stateLock->release();
+
+        $this->breaker(2)->fetch('src', self::FIRST_TILE, self::failTemporarily(...));
+        $stateLock = FileLock::acquire(substr($this->statePath(), 0, -5) . '.lock', 0);
+        self::assertNotNull($stateLock);
+        self::assertNull($this->breaker(2)->fetch('src', self::FIRST_TILE, self::unexpectedFetch(...)));
+        self::assertTrue($this->breaker(2)->isOpen('src', self::OTHER_TILE));
+        $stateLock->release();
+    }
+
+    public function testStateFromAClockFarAheadDoesNotKeepTheCircuitOpen(): void
+    {
+        $breaker = $this->breaker(1);
+        $breaker->fetch('src', self::FIRST_TILE, self::failTemporarily(...));
+
+        $this->setOpenUntil(time() + 45);
+        self::assertTrue($breaker->isOpen('src', self::FIRST_TILE), 'Hosts may differ by some seconds');
+
+        $this->setOpenUntil(time() + 86400);
+        self::assertFalse($breaker->isOpen('src', self::FIRST_TILE));
+        self::assertTrue($breaker->fetch('src', self::FIRST_TILE, self::succeed(...))->isSuccess());
+        self::assertSame(0, $this->state()['openUntil'], 'The probe closed the circuit');
+    }
+
+    public function testEmptyTilesNeitherOpenTheCircuitNorFailAProbe(): void
+    {
+        $noContent = static fn () => new UpstreamFetchResult(null, 204, false, true);
+        $breaker = $this->breaker(1);
+        $breaker->fetch('src', self::FIRST_TILE, $noContent);
+        self::assertFalse($breaker->isOpen('src', self::FIRST_TILE));
+
+        $breaker->fetch('src', self::FIRST_TILE, self::failTemporarily(...));
+        $this->expireCircuit();
+        $breaker->fetch('src', self::FIRST_TILE, $noContent);
+        self::assertSame(0, $this->state()['openUntil']);
+    }
+
+    public function testUnusableStateStorageNeverBlocksFetches(): void
+    {
+        file_put_contents($this->root . '/' . UpstreamCircuitBreaker::DIRECTORY, 'blocks the directory');
+        try {
+            for ($request = 0; $request < 3; ++$request) {
+                self::assertSame(503, $this->breaker(1)->fetch('src', self::FIRST_TILE, self::failTemporarily(...))?->statusCode);
+            }
+            self::assertTrue($this->breaker(1)->fetch('src', self::FIRST_TILE, self::succeed(...))->isSuccess());
+        } finally {
+            unlink($this->root . '/' . UpstreamCircuitBreaker::DIRECTORY);
+        }
+    }
+
+    public function testRejectsAConfigurationThatIsNotAnObject(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        new UpstreamCircuitBreaker($this->root, true);
+    }
+
     #[DataProvider('unusableHttpTimeouts')]
     public function testBreakerRejectsSettingsWithoutAnEffectiveHttpTimeout(mixed $timeout): void
     {
@@ -207,10 +269,17 @@ class UpstreamCircuitBreakerTest extends TestCase
 
     private function expireCircuit(): void
     {
-        $path = $this->statePath();
-        $state = json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
-        $state['openUntil'] = time() - 1;
-        file_put_contents($path, json_encode($state, JSON_THROW_ON_ERROR));
+        $this->setOpenUntil(time() - 1);
+    }
+
+    private function setOpenUntil(int $openUntil): void
+    {
+        file_put_contents($this->statePath(), json_encode(['openUntil' => $openUntil] + $this->state(), JSON_THROW_ON_ERROR));
+    }
+
+    private function state(): array
+    {
+        return json_decode(file_get_contents($this->statePath()), true, flags: JSON_THROW_ON_ERROR);
     }
 
     private static function succeed(): UpstreamFetchResult

@@ -23,6 +23,12 @@ class UpstreamFetchResult
             && $this->body !== '';
     }
 
+    /** The upstream answered properly but has nothing at this location, as tile servers do for empty tiles. */
+    public function isNoContent(): bool
+    {
+        return $this->statusCode === 204;
+    }
+
     public function isPermanentClientError(): bool
     {
         return $this->statusCode !== null

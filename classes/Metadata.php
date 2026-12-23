@@ -12,11 +12,13 @@ class Metadata
     /**
      * @param bool $readOnly Record writes instead of performing them, see isWriteRequired().
      * @param string|null $cacheRoot Base directory for state shared across tiles.
+     * @param bool $acceptStale Read-only requests may use expired copies of sources with a circuit breaker.
      */
     public function __construct(
         private readonly ?string $filepath,
         private readonly bool $readOnly = false,
         private readonly ?string $cacheRoot = null,
+        private readonly bool $acceptStale = false,
     ) {
     }
 
@@ -24,6 +26,12 @@ class Metadata
     public function getCacheRoot(): ?string
     {
         return $this->cacheRoot;
+    }
+
+    /** @internal */
+    public function acceptsStale(): bool
+    {
+        return $this->acceptStale;
     }
 
     public static function save(self $self): void

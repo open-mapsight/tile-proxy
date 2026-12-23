@@ -118,7 +118,7 @@ class UpstreamFailureTest extends TestCase
             self::assertTrue(Base::handleTileRequest($cfg)->isNotFound());
             self::assertCount(1, $this->history);
             self::assertSame(30.0, $this->history[0]['options']['timeout']);
-            self::assertStringNotContainsString('last5xx', file_get_contents($root . '/1/0/1-.metadata'));
+            self::assertFileDoesNotExist($root . '/1/0/1-.metadata', 'A skipped cold tile records nothing');
 
             $paths = glob($root . '/.upstream-circuits/*.json');
             self::assertCount(1, $paths);

@@ -6,6 +6,7 @@ namespace OpenMapsight\TileProxy\Tests;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\Psr7\Response;
+use OpenMapsight\TileProxy\FileLock;
 use OpenMapsight\TileProxy\MapboxStyleProxy;
 use OpenMapsight\TileProxy\UpstreamFetcher;
 use OpenMapsight\TileProxy\UserException;
@@ -343,22 +344,28 @@ class MapboxStyleProxyTest extends TestCase
         MapboxStyleProxy::handleRequest($this->cfg, '/map-assets/styles/city-default.json');
     }
 
-    public function testLockCreationFailureKeepsReadableStaleDataAndReturns503OnColdMiss(): void
+    public function testUnusableCacheStorageStillAnswersFromUpstreamAndKeepsReadableStaleData(): void
     {
         $this->configureRemoteStyle(['upstreamFailureCache' => ['cacheBrowserTtlFail' => 7]]);
-        $this->cfg['cacheLockTimeout'] = 0;
         $path = '/map-assets/styles/city-default.json';
-        $cachePath = $this->remoteStyleCachePath();
-        $this->mockUpstream([$this->remoteStyleResponse()]);
-        $this->writeCacheFixture($cachePath, (string)$this->remoteStyleResponse()->getBody(), 90000);
+        $mock = $this->mockUpstream([$this->remoteStyleResponse()]);
+        mkdir($this->cacheDir . '/mapbox-style-proxy/city-default', 0777, true);
+        file_put_contents($this->cacheDir . '/mapbox-style-proxy/city-default/style', 'blocks the directory');
 
-        file_put_contents($this->cacheDir . '/mapbox-style-proxy/.locks', 'blocks lock directory creation');
+        $started = hrtime(true);
+        self::assertStringContainsString('directTiles', MapboxStyleProxy::handleRequest($this->cfg, $path)->body);
+        self::assertLessThan(1.0, (hrtime(true) - $started) / 1e9, 'There is no lock worth waiting for');
+        $mock->append(new Response(503));
+        self::assertSame(503, MapboxStyleProxy::handleRequest($this->cfg, $path)->statusCode);
+        unlink($this->cacheDir . '/mapbox-style-proxy/city-default/style');
+
+        $cachePath = $this->remoteStyleCachePath();
+        $this->writeCacheFixture($cachePath, (string)$this->remoteStyleResponse()->getBody(), 90000);
+        mkdir($cachePath . '.lock');
+        $mock->append(new Response(503));
         $stale = MapboxStyleProxy::handleRequest($this->cfg, $path);
         self::assertSame(7, $stale->cacheBrowserTtl);
         self::assertStringContainsString('directTiles', $stale->body);
-
-        unlink($cachePath);
-        self::assertSame(503, MapboxStyleProxy::handleRequest($this->cfg, $path)->statusCode);
     }
 
     public function testCooldownWriteFailureKeepsStaleDataAndReturns503OnColdMiss(): void
@@ -378,22 +385,110 @@ class MapboxStyleProxyTest extends TestCase
         self::assertSame(503, MapboxStyleProxy::handleRequest($this->cfg, $path)->statusCode);
     }
 
-    public function testOpenCircuitUsesABoundedNumberOfLocksAcrossColdTiles(): void
+    public function testRefreshesLeaveNoLockFilesBehind(): void
     {
         $this->configureRemoteStyle(['upstreamCircuitBreaker' => ['failureThreshold' => 1]]);
-        $this->mockUpstream([$this->remoteStyleResponse(), new Response(503)]);
+        $this->mockUpstream([
+            $this->remoteStyleResponse(),
+            new Response(200, ['Content-Type' => 'application/x-protobuf'], 'tile bytes'),
+            new Response(503),
+        ]);
 
-        for ($tile = 0; $tile < 270; ++$tile) {
-            $response = MapboxStyleProxy::handleRequest(
+        $statuses = [];
+        for ($tile = 0; $tile < 20; ++$tile) {
+            $statuses[] = MapboxStyleProxy::handleRequest(
                 $this->cfg,
                 "/map-assets/tiles/city-default/directTiles/0/9/0/$tile.pbf",
-            );
-            self::assertSame(503, $response->statusCode);
+            )->statusCode;
         }
 
-        $root = $this->cacheDir . '/mapbox-style-proxy';
-        self::assertLessThanOrEqual(256, count(glob($root . '/.locks/*.lock')));
-        self::assertSame([], glob($root . '/city-default/tile/*'));
+        self::assertSame([null, ...array_fill(0, 19, 503)], $statuses);
+        self::assertSame([], glob($this->cacheDir . '/mapbox-style-proxy/*/*/*.lock'));
+        self::assertCount(1, glob($this->cacheDir . '/mapbox-style-proxy/city-default/tile/*'));
+    }
+
+    public function testStaleAssetIsServedWithoutWaitingForARunningRefresh(): void
+    {
+        $this->configureRemoteStyle(['upstreamCircuitBreaker' => []]);
+        $this->cfg['cacheLockTimeout'] = 5;
+        $cachePath = $this->remoteStyleCachePath();
+        $this->writeCacheFixture($cachePath, (string)$this->remoteStyleResponse()->getBody(), 90000);
+        $this->mockUpstream([]);
+        $lock = FileLock::acquire($cachePath . '.lock', 0);
+        self::assertNotNull($lock);
+
+        try {
+            $started = hrtime(true);
+            $response = MapboxStyleProxy::handleRequest($this->cfg, '/map-assets/styles/city-default.json');
+            self::assertLessThan(1.0, (hrtime(true) - $started) / 1e9);
+            self::assertSame(300, $response->cacheBrowserTtl);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    public function testRefreshOfOneTileDoesNotBlockAnyOther(): void
+    {
+        $this->configureRemoteStyle(['upstreamCircuitBreaker' => []]);
+        $this->cfg['cacheLockTimeout'] = 0;
+        $busy = $this->cacheDir . '/mapbox-style-proxy/city-default/tile/'
+            . sha1('https://tiles.example.test/vector/9/0/0.pbf');
+        $lock = FileLock::acquire($busy . '.lock', 0);
+        self::assertNotNull($lock);
+
+        try {
+            $mock = $this->mockUpstream([$this->remoteStyleResponse()]);
+            for ($tile = 1; $tile <= 300; ++$tile) {
+                $mock->append(new Response(200, ['Content-Type' => 'application/x-protobuf'], 'tile bytes'));
+                self::assertNull(MapboxStyleProxy::handleRequest(
+                    $this->cfg,
+                    "/map-assets/tiles/city-default/directTiles/0/9/0/$tile.pbf",
+                )->statusCode);
+            }
+        } finally {
+            $lock->release();
+        }
+    }
+
+    #[DataProvider('emptyTileResponses')]
+    public function testEmptyVectorTilesDoNotOpenTheCircuit(Response $empty): void
+    {
+        $this->configureRemoteStyle(['upstreamCircuitBreaker' => ['failureThreshold' => 1]]);
+        $this->mockUpstream([
+            $this->remoteStyleResponse(),
+            $empty,
+            new Response(200, ['Content-Type' => 'application/x-protobuf'], 'tile bytes'),
+        ]);
+        $path = '/map-assets/tiles/city-default/directTiles/0/1/0/';
+
+        self::assertSame(503, MapboxStyleProxy::handleRequest($this->cfg, $path . '0.pbf')->statusCode);
+        self::assertSame('tile bytes', MapboxStyleProxy::handleRequest($this->cfg, $path . '1.pbf')->body);
+    }
+
+    public static function emptyTileResponses(): array
+    {
+        return [
+            '204' => [new Response(204)],
+            'zero-length protobuf' => [new Response(200, ['Content-Type' => 'application/x-protobuf'], '')],
+        ];
+    }
+
+    public function testFalseDisablesTheMapboxOptions(): void
+    {
+        $this->configureRemoteStyle(['upstreamCircuitBreaker' => false, 'upstreamFailureCache' => false]);
+        $this->mockUpstream([new Response(503)]);
+        $this->expectException(UserException::class);
+        MapboxStyleProxy::handleRequest($this->cfg, '/map-assets/styles/city-default.json');
+    }
+
+    public function testCooldownFromAClockFarAheadIsIgnored(): void
+    {
+        $this->configureRemoteStyle(['upstreamFailureCache' => []]);
+        $this->writeCacheFixture($this->remoteStyleCachePath() . '.failure.json', json_encode([
+            'kind' => 'temporary', 'at' => time() + 86400 * 365,
+        ], JSON_THROW_ON_ERROR));
+        $this->mockUpstream([$this->remoteStyleResponse()]);
+        self::assertNull(MapboxStyleProxy::handleRequest($this->cfg, '/map-assets/styles/city-default.json')->statusCode);
     }
 
     #[DataProvider('unusableStyleResponses')]
@@ -641,6 +736,21 @@ class MapboxStyleProxyTest extends TestCase
         self::assertSame('cached tile', $tile->body);
     }
 
+    public function testWarmTilesDoNotPrepareTheCompleteStyleAgain(): void
+    {
+        $this->configureRemoteStyle(['upstreamCircuitBreaker' => [], 'upstreamFailureCache' => []]);
+        $style = json_decode((string)$this->remoteStyleResponse()->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        // Preparing the public style would reject this source. The requested tile does not depend on it.
+        $style['sources']['unrelated'] = ['type' => 'vector', 'url' => 'mapbox://other.tiles'];
+        $this->writeCacheFixture($this->remoteStyleCachePath(), json_encode($style, JSON_THROW_ON_ERROR));
+        $this->writeWarmRemoteTile();
+        $this->mockUpstream([]);
+
+        $tile = MapboxStyleProxy::handleRequest($this->cfg, '/map-assets/tiles/city-default/directTiles/0/1/0/0.pbf');
+        self::assertSame('cached tile', $tile->body);
+        self::assertSame(604800, $tile->cacheBrowserTtl);
+    }
+
     public function testHalfOpenStyleProbeMustSerializeBeforeReplacingBytesOrClosingCircuit(): void
     {
         $this->configureRemoteStyle(['upstreamCircuitBreaker' => ['failureThreshold' => 1]]);
@@ -849,11 +959,11 @@ class MapboxStyleProxyTest extends TestCase
         $spriteJsonPath = $style['sprite'] . '.json';
         $spriteJsonResponse = MapboxStyleProxy::handleRequest($this->cfg, $spriteJsonPath);
         $this->assertSame('application/json', $spriteJsonResponse->mimeType);
-        $this->assertSame('{"sprite":{"x":0,"y":0,"width":1,"height":1}}', $spriteJsonResponse->body);
+        $this->assertSame('{"sprite":true}', $spriteJsonResponse->body);
 
         $spritePngResponse = MapboxStyleProxy::handleRequest($this->cfg, $style['sprite'] . '.png');
         $this->assertSame('image/png', $spritePngResponse->mimeType);
-        $this->assertSame(file_get_contents($this->assetDir . '/sprites/city_sprite.png'), $spritePngResponse->body);
+        $this->assertSame('png bytes', $spritePngResponse->body);
 
         $glyphPath = str_replace(
             ['{fontstack}', '{range}'],
@@ -934,8 +1044,8 @@ class MapboxStyleProxyTest extends TestCase
         mkdir($this->assetDir . '/fonts/Open Sans Regular', 0777, true);
 
         file_put_contents($this->assetDir . '/tiles/12/2200/1340.pbf', 'vector tile bytes');
-        file_put_contents($this->assetDir . '/sprites/city_sprite.json', '{"sprite":{"x":0,"y":0,"width":1,"height":1}}');
-        imagepng(imagecreatetruecolor(1, 1), $this->assetDir . '/sprites/city_sprite.png');
+        file_put_contents($this->assetDir . '/sprites/city_sprite.json', '{"sprite":true}');
+        file_put_contents($this->assetDir . '/sprites/city_sprite.png', 'png bytes');
         file_put_contents($this->assetDir . '/fonts/Open Sans Regular/0-255.pbf', 'glyph bytes');
         file_put_contents($this->assetDir . '/tilejson/source.json', json_encode([
             'tilejson' => '3.0.0',

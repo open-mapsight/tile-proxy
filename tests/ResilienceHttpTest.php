@@ -116,8 +116,7 @@ class ResilienceHttpTest extends TestCase
         self::assertSame('public, max-age=0', $this->request($path, 200)['cache-control'] ?? null);
         self::assertFileExists($tileCache . '.failure.json');
 
-        $hash = hash('sha256', serialize([$style, 'tile', $upstream]));
-        $lock = FileLock::acquire($root . '/.locks/' . substr($hash, 0, 2) . '.lock', 0);
+        $lock = FileLock::acquire($tileCache . '.lock', 0);
         self::assertNotNull($lock);
         try {
             self::assertSame('public, max-age=0', $this->request($path, 200)['cache-control'] ?? null);

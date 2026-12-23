@@ -8,6 +8,9 @@ use InvalidArgumentException;
 /** @internal */
 final class TileNotFoundPolicy
 {
+    /** Keeps `Expires` within four-digit years; HTTP caches cap max-age here as well. */
+    private const MAX_TTL = 2147483647;
+
     private function __construct(public readonly int $serverTtl, private readonly int $browserTtl)
     {
     }
@@ -26,7 +29,9 @@ final class TileNotFoundPolicy
 
     public function remainingServerTtl(int $recordedAt): int
     {
-        return max(0, $this->serverTtl - max(0, time() - $recordedAt));
+        $age = time() - $recordedAt;
+        // Ignore a timestamp from a clock that was far ahead instead of waiting for it to come true.
+        return $age < -$this->serverTtl ? 0 : max(0, $this->serverTtl - max(0, $age));
     }
 
     public function browserTtl(int $recordedAt): int
@@ -43,6 +48,6 @@ final class TileNotFoundPolicy
             throw new InvalidArgumentException($key . ' must be a non-negative integer');
         }
 
-        return $value;
+        return min($value, self::MAX_TTL);
     }
 }
