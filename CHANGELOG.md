@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-23
+
 ### Added
 
 - `upstreamCircuitBreaker` for raster sources and Mapbox styles: after repeated temporary failures, all PHP workers stop asking that upstream for a while, serve expired copies, and let a single request probe for recovery. Off by default.
@@ -16,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `Proxy`: route `/fonts/` requests to the style proxy when one configuration defines both `ops` and `styles`. They reached the raster pipeline and were answered with 400, so the web font URLs in the proxied styles did not work.
+- `Proxy`: route `/fonts/` requests to the style proxy when one configuration defines both `ops` and `styles`. They reached the raster pipeline and were answered with 400, so the web font URLs in the proxied styles did not work. Without `mapAssetBasePath`, a raster endpoint whose own path starts with `/fonts/` now reaches the style proxy as well, as already for `/styles/`, `/tiles/`, `/sprites/`, `/glyphs/` and `/tilejson/`.
 
 ## [2.9.0] - 2026-12-23
 
@@ -281,7 +283,8 @@ Rename `publicBasePath` to `mapAssetBasePath` in Mapbox style configs. The old k
 
 - Initial release of the PHP tile proxy with operation pipeline, caching, and tests.
 
-[Unreleased]: https://github.com/open-mapsight/tile-proxy/compare/v2.9.0...HEAD
+[Unreleased]: https://github.com/open-mapsight/tile-proxy/compare/v2.10.0...HEAD
+[2.10.0]: https://github.com/open-mapsight/tile-proxy/compare/v2.9.0...v2.10.0
 [2.9.0]: https://github.com/open-mapsight/tile-proxy/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/open-mapsight/tile-proxy/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/open-mapsight/tile-proxy/compare/v2.6.1...v2.7.0
