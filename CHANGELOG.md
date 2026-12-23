@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-23
+
 ### Added
 
 - `cacheSharedReads` (default `true`): fresh raster cache hits are served under a shared lock, so concurrent requests for a hot tile no longer queue behind each other. Misses, refreshes, cooldowns and 404s still use the exclusive lock.
@@ -268,7 +270,8 @@ Rename `publicBasePath` to `mapAssetBasePath` in Mapbox style configs. The old k
 
 - Initial release of the PHP tile proxy with operation pipeline, caching, and tests.
 
-[Unreleased]: https://github.com/open-mapsight/tile-proxy/compare/v2.8.0...HEAD
+[Unreleased]: https://github.com/open-mapsight/tile-proxy/compare/v2.9.0...HEAD
+[2.9.0]: https://github.com/open-mapsight/tile-proxy/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/open-mapsight/tile-proxy/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/open-mapsight/tile-proxy/compare/v2.6.1...v2.7.0
 [2.6.1]: https://github.com/open-mapsight/tile-proxy/compare/v2.6.0...v2.6.1
