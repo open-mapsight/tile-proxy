@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cacheServer404Ttl` and `cacheBrowser404Ttl` for raster sources and Mapbox styles: separate server and browser caching of upstream tile 404s. Off by default.
 - `HttpResponse::$statusCode` and `HttpResponse::$retryAfter`, set by responses that use these options.
 
+### Fixed
+
+- `Proxy`: route `/fonts/` requests to the style proxy when one configuration defines both `ops` and `styles`. They reached the raster pipeline and were answered with 400, so the web font URLs in the proxied styles did not work.
+
 ## [2.9.0] - 2026-12-23
 
 ### Added

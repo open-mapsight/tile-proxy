@@ -117,6 +117,7 @@ Root-level settings such as `cacheServerPath`, `upstreamHttp`, and `logErrors` a
 /tile-proxy.php?z=12&x=2200&y=1340              → raster pipeline (`ops`)
 /map-assets/styles/city-default.json            → Mapbox style proxy (`styles`)
 /map-assets/tiles/city-default/source/0/12/2200/1340.pbf  → vector tile from style proxy
+/map-assets/fonts/city-default/ubuntu/400.css   → web font CSS from style proxy
 ```
 
 Raster tiles use `x`, `y`, and `z` query parameters. Mapbox assets use path segments under `mapAssetBasePath`. Keep
